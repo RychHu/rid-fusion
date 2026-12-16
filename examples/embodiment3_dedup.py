@@ -104,7 +104,7 @@ def main():
     )
 
     if reduction > 40:
-        print("  ✓ Significant cost reduction achieved")
+        print("  ✓ Token count reduced in this simulation")
     else:
         print("  △ Moderate reduction (consider tuning time_window)")
 
@@ -127,9 +127,9 @@ def main():
     print("  This embodiment demonstrates:")
     print("  1. Multi-protocol redundancy (3 protocols → 1 drone)")
     print("  2. Cross-protocol deduplication (time_window + drone_id matching)")
-    print("  3. Token cost reduction without information loss")
-    print("  4. Cost savings → lower LLM inference token cost")
-    print("  5. Applicable to any number of protocols")
+    print("  3. Reported token count reduction")
+    print("  4. No downstream model cost or accuracy measured")
+    print("  5. Results apply to this simulated protocol mix")
 
 
 if __name__ == "__main__":

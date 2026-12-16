@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
+from .pipeline import process_observations
+from . import __version__
 from dataclasses import asdict
 import json
 import math
@@ -78,7 +81,7 @@ def _state_payload(state: FusedState) -> dict:
 def _result_payload(result: dict) -> dict:
     states = result.get("states", [])
     payload = {
-        "version": "0.4.0",
+        "version": __version__,
         "stats": result.get("stats", {}),
         "average_horizontal_std_m": (
             sum(s.horizontal_std_m for s in states if s.horizontal_std_m is not None)
@@ -167,6 +170,8 @@ def multi_fusion(args: argparse.Namespace) -> dict:
         raise ValueError("count must be between 1 and 20")
     if not 0 <= args.spacing_m <= 100_000:
         raise ValueError("spacing-m must be between 0 and 100000")
+    if not all(math.isfinite(x) for x in (args.heading_step_deg, args.altitude_step_m)):
+        raise ValueError("target increments must be finite")
     targets = []
     for index in range(args.count):
         angle = 2 * math.pi * index / max(args.count, 1)
@@ -197,10 +202,24 @@ def multi_fusion(args: argparse.Namespace) -> dict:
 def file_analysis(args: argparse.Namespace) -> dict:
     """Process imported rows and build a separate replay timeline."""
     imported = load_observation_file(args.path)
-    engine = RIDFusionEngine(list(ProtocolType), seed=42, enable_dedup=False)
-    processed = engine.process_observations(imported.observations)
+    processed = process_observations(imported.observations)
     replay = ReplaySession(imported.observations, args.bucket)
+    report = {}
+    if getattr(args, "output", None):
+        source, destination = Path(args.path), Path(args.output)
+        if source.resolve() == destination.resolve() or (
+            destination.exists() and destination.samefile(source)
+        ):
+            raise ValueError("report must differ from input file")
+        metadata = {
+            "version": __version__,
+            "source": source.name,
+            "accepted_rows": imported.accepted_rows,
+            "rejected_rows": imported.rejected_rows,
+        }
+        report["report"] = _write_report(args, processed, metadata, None)
     return {
+        **report,
         "import": imported.summary(),
         "replay": replay.summary(),
         "frames": [
@@ -229,14 +248,22 @@ def export_report(args: argparse.Namespace) -> dict:
     """Write the requested report and return its location."""
     result = _simulate(args)
     compare = compare_algorithms(result["groups"], result["trajectory"])
-    anomalies = [event.to_dict() for event in result["anomalies"]]
     metadata = {
-        "version": "0.4.0",
+        "version": __version__,
         "drone": args.drone,
         "seed": args.seed,
         "protocols": args.protocols,
         "config_digest": result["stats"]["config_digest"],
     }
+    return _write_report(args, result, metadata, compare)
+
+
+def _write_report(
+    args: argparse.Namespace, result: dict, metadata: dict, compare: dict | None
+) -> dict:
+    """Use identical output formats for imported and simulated observations."""
+    Path(args.output).parent.mkdir(parents=True, exist_ok=True)
+    anomalies = [event.to_dict() for event in result["anomalies"]]
     if args.format == "json":
         output = export_json(
             args.output, result["states"], metadata, anomalies, compare
@@ -266,7 +293,8 @@ def selftest(_args: argparse.Namespace | None) -> dict:
             PROTOCOL_OPTIONS["wifi_ble_nr"], seed=7, enable_dedup=False
         )
         single = engine.run_on_trajectory("SELFTEST", 30.57, 104.07, 100, 2)
-        assert single["states"]
+        if not single["states"]:
+            raise RuntimeError("No single-target states")
         checks.append("✓ 单目标融合通过")
         multi = engine.run_multi_target(
             [
@@ -285,11 +313,13 @@ def selftest(_args: argparse.Namespace | None) -> dict:
             ],
             2,
         )
-        assert len({state.track_key for state in multi["states"]}) == 2
+        if len({state.track_key for state in multi["states"]}) != 2:
+            raise RuntimeError("Expected two tracks")
         checks.append("✓ 多目标融合通过")
-        assert "covariance_weighted" in compare_algorithms(
+        if "covariance_weighted" not in compare_algorithms(
             single["groups"], single["trajectory"]
-        )
+        ):
+            raise RuntimeError("Missing comparison baseline")
         checks.append("✓ 算法对比通过")
         checks.append("✓ Python源码运行环境通过")
     except Exception as exc:
@@ -354,9 +384,12 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--seed", type=int, default=42)
     sub.set_defaults(func=adaptation)
     commands.add_parser("selftest").set_defaults(func=selftest)
-    export_parser = commands.choices["export"]
-    export_parser.add_argument("--output", required=True)
-    export_parser.add_argument("--format", choices=("json", "csv", "md"), default="md")
+    for command in ("import", "export"):
+        report_parser = commands.choices[command]
+        report_parser.add_argument("--output", required=command == "export")
+        report_parser.add_argument(
+            "--format", choices=("json", "csv", "md"), default="md"
+        )
     return parser
 
 
@@ -367,11 +400,11 @@ def main() -> None:
         sys.stderr.reconfigure(encoding="utf-8")
     try:
         args = build_parser().parse_args()
-        print(
-            json.dumps(
-                {"ok": True, "data": args.func(args)}, ensure_ascii=False, default=str
-            )
-        )
+        data = args.func(args)
+        ok = data.get("ok", True)
+        print(json.dumps({"ok": ok, "data": data}, ensure_ascii=False, allow_nan=False))
+        if not ok:
+            raise SystemExit(1)
     except Exception as exc:
         print(
             json.dumps(

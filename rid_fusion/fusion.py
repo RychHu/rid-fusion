@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
-from .anomaly import detect_anomalies
-from .association import associate_observations
-from .classical_fusion import fuse_group_covariance_weighted
+from .pipeline import process_observations, BatchResult
 from .encoders import FusionEncoder
 from .models import (
     FusionConfig,
@@ -164,19 +162,9 @@ class RIDFusionEngine:
         """Return only physical states for a batch of decoded observations."""
         return self.process_observations(observations)["states"]
 
-    def process_observations(self, observations: list[RIDObservation]) -> dict:
+    def process_observations(self, observations: list[RIDObservation]) -> BatchResult:
         """Keep groups and anomaly events alongside the physical estimates."""
-        groups = associate_observations(observations, self.config)
-        states = [
-            fuse_group_covariance_weighted(group, self.config) for group in groups
-        ]
-        anomalies = detect_anomalies(observations, groups)
-        by_target: dict[str, int] = {}
-        for event in anomalies:
-            by_target[event.target_id] = by_target.get(event.target_id, 0) + 1
-        for state in states:
-            state.anomaly_score = float(by_target.get(state.track_key, 0))
-        return {"groups": groups, "states": states, "anomalies": anomalies}
+        return process_observations(observations, self.config)
 
     def run_multi_target(
         self,

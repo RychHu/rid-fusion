@@ -5,7 +5,7 @@ from __future__ import annotations
 from statistics import mean
 from .classical_fusion import fuse_group_covariance_weighted
 from .models import FusionConfig, FusedState, ObservationGroup
-from .training.metrics import horizontal_error_m, rmse
+from .training.metrics import horizontal_error_m, rmse, wrap_longitude
 
 
 def fuse_group_simple_average(
@@ -18,6 +18,11 @@ def fuse_group_simple_average(
         values = [
             getattr(o, name) for o in group.observations if getattr(o, name) is not None
         ]
+        if name == "lon_deg" and values and max(values) - min(values) > 180:
+            origin = values[0]
+            return wrap_longitude(
+                origin + mean(wrap_longitude(v - origin) for v in values)
+            )
         return mean(values) if values else None
 
     return FusedState(
@@ -106,7 +111,7 @@ def compare_algorithms(
                 )
             )
         results[name] = {
-            "horizontal_rmse_m": rmse(errors),
+            "horizontal_rmse_m": rmse(errors) if errors else None,
             "sample_count": len(errors),
             "state_count": len(states),
         }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from .models import RIDObservation
 
 
@@ -15,7 +16,7 @@ class ReplayFrame:
 
 class ReplaySession:
     def __init__(self, observations: list[RIDObservation], bucket_s: float = 1.0):
-        if bucket_s <= 0:
+        if not math.isfinite(bucket_s) or bucket_s <= 0:
             raise ValueError("bucket_s must be positive")
         self.observations = sorted(
             observations, key=lambda o: (o.source_timestamp_utc, o.observation_id)

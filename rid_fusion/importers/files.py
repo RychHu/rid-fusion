@@ -122,6 +122,14 @@ def _row_to_observation(
     canonical = json.dumps(row, ensure_ascii=False, sort_keys=True, default=str)
     digest = hashlib.sha256((source_digest + canonical).encode("utf-8")).hexdigest()
     receive_time = _optional_float(_first(row, "receive_timestamp_utc"))
+    optional = dict(
+        alt_m=_optional_float(_first(row, "alt_m", "alt", "altitude")),
+        vx_ms=_optional_float(_first(row, "vx_ms")),
+        vy_ms=_optional_float(_first(row, "vy_ms")),
+        vz_ms=_optional_float(_first(row, "vz_ms")),
+        rssi_dbm=_optional_float(_first(row, "rssi_dbm", "rssi")),
+        snr_db=_optional_float(_first(row, "snr_db", "snr")),
+    )
     return RIDObservation(
         observation_id=str(
             _first(row, "observation_id") or f"row-{row_number}-{digest[:12]}"
@@ -134,35 +142,31 @@ def _row_to_observation(
         receive_timestamp_utc=timestamp if receive_time is None else receive_time,
         lat_deg=lat,
         lon_deg=lon,
-        alt_m=_optional_float(_first(row, "alt_m", "alt", "altitude")),
-        vx_ms=_optional_float(_first(row, "vx_ms")),
-        vy_ms=_optional_float(_first(row, "vy_ms")),
-        vz_ms=_optional_float(_first(row, "vz_ms")),
-        rssi_dbm=_optional_float(_first(row, "rssi_dbm", "rssi")),
-        snr_db=_optional_float(_first(row, "snr_db", "snr")),
+        **optional,
         horizontal_variance_m2=horizontal_variance or 100.0,
         vertical_variance_m2=vertical_variance or 225.0,
         velocity_variance_ms2=velocity_variance or 4.0,
-        valid_fields={
-            name: _first(row, name) not in (None, "")
-            for name in ("alt_m", "vx_ms", "vy_ms", "vz_ms", "rssi_dbm", "snr_db")
-        },
+        valid_fields={name: value is not None for name, value in optional.items()},
         source_digest=digest,
         metadata={"row_number": row_number},
     )
 
 
-def _read_rows(path: Path) -> list[dict]:
+def _read_rows(path: Path) -> list[object]:
     suffix = path.suffix.lower()
     if suffix == ".csv":
         with path.open("r", encoding="utf-8-sig", newline="") as stream:
             return list(csv.DictReader(stream))
     if suffix == ".jsonl":
-        return [
-            json.loads(line)
-            for line in path.read_text(encoding="utf-8-sig").splitlines()
-            if line.strip()
-        ]
+        rows = []
+        for line in path.read_text(encoding="utf-8-sig").splitlines():
+            if not line.strip():
+                continue
+            try:
+                rows.append(json.loads(line))
+            except json.JSONDecodeError as exc:
+                rows.append(ValueError(f"invalid JSON: {exc.msg}"))
+        return rows
     if suffix == ".json":
         data = json.loads(path.read_text(encoding="utf-8-sig"))
         if isinstance(data, dict):
@@ -183,9 +187,11 @@ def load_observation_file(path: str | Path) -> ImportResult:
     result = ImportResult(str(source), total_rows=len(rows))
     for number, row in enumerate(rows, start=1):
         try:
+            if isinstance(row, ValueError):
+                raise row
             if not isinstance(row, dict):
                 raise ValueError("row is not an object")
             result.observations.append(_row_to_observation(row, number, file_digest))
-        except Exception as exc:
+        except (ValueError, TypeError, OverflowError) as exc:
             result.issues.append({"row": number, "message": str(exc)})
     return result

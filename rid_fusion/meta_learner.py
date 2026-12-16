@@ -1,17 +1,4 @@
-"""
-meta_learner.py — MAML-based few-shot protocol adapter.
-
-When a new city deploys a previously unknown RID protocol variant
-(e.g. proprietary 5G-Advanced sidelink), the meta-learner adapts
-the tokenizer and encoder with only 10 labeled samples —
-without retraining the downstream fusion or LLM modules.
-
-Algorithm: Model-Agnostic Meta-Learning (MAML, Finn et al. 2017)
-applied to the protocol encoding task.
-
-Source domains: Wi-Fi Beacon, BLE ADVB (known protocols)
-Target domain:  4G/5G NR Broadcast (unknown protocol, adapted with 10 samples)
-"""
+"""First-order meta-learning demo for cross-protocol embedding reconstruction."""
 
 from __future__ import annotations
 import copy

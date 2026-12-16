@@ -81,9 +81,7 @@ def detect_anomalies(
             )
 
     for target, items in by_target.items():
-        ordered = sorted(
-            items, key=lambda o: (o.receive_timestamp_utc, o.observation_id)
-        )
+        ordered = sorted(items, key=lambda o: o.receive_timestamp_utc)
         for previous, current in zip(ordered, ordered[1:]):
             if (
                 current.source_timestamp_utc

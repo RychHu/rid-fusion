@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from .training.metrics import wrap_longitude
 from .models import FusionConfig, FusedState, ObservationGroup, RIDObservation
 
 
@@ -47,7 +48,22 @@ def fuse_group_covariance_weighted(
         return result
 
     lat, lat_var, lat_weights = _weighted(position_values("lat_deg"))
-    lon, lon_var, lon_weights = _weighted(position_values("lon_deg"))
+    longitudes = position_values("lon_deg")
+    if longitudes:
+        reference = longitudes[0][0]
+        longitudes = [
+            (
+                value
+                if abs(value - reference) <= 180
+                else reference + wrap_longitude(value - reference),
+                variance,
+                obs,
+            )
+            for value, variance, obs in longitudes
+        ]
+    lon, lon_var, lon_weights = _weighted(longitudes)
+    if lon is not None:
+        lon = wrap_longitude(lon)
     altitude_values = [
         (o.alt_m, max(o.vertical_variance_m2 or 225.0, config.min_variance), o)
         for o in group.observations

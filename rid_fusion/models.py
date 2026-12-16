@@ -59,7 +59,7 @@ class FusionConfig:
             "association_gate_sigma",
             "min_variance",
         ):
-            if getattr(self, name) <= 0:
+            if not math.isfinite(getattr(self, name)) or getattr(self, name) <= 0:
                 raise ValueError(f"{name} must be positive")
 
     @property
