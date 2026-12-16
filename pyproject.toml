@@ -20,7 +20,7 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pyinstaller>=6"]
+dev = ["pytest>=8", "pyinstaller>=6", "ruff==0.14.10"]
 
 [project.scripts]
 rid-fusion = "rid_fusion.desktop_api:main"
@@ -31,3 +31,6 @@ include = ["rid_fusion*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+
+[tool.ruff]
+target-version = "py39"

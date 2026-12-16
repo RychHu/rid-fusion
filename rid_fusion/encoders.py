@@ -101,14 +101,14 @@ class MultiHeadCrossAttention:
 
     def forward(
         self,
-        query: np.ndarray,   # (batch_q, d_model) or (d_model,)
-        key: np.ndarray,     # (batch_k, d_model) or (d_model,)
-        value: np.ndarray,   # (batch_v, d_model) or (d_model,)
+        query: np.ndarray,  # (batch_q, d_model) or (d_model,)
+        key: np.ndarray,  # (batch_k, d_model) or (d_model,)
+        value: np.ndarray,  # (batch_v, d_model) or (d_model,)
         context_bias: Optional[np.ndarray] = None,
         mask: Optional[np.ndarray] = None,
     ) -> np.ndarray:
         """Multi-head cross-attention fusion.
-        
+
         Handles both single-vector (d_model,) and batched (N, d_model) inputs.
         """
         # Ensure 2D: (d_model,) → (1, d_model)
@@ -124,9 +124,9 @@ class MultiHeadCrossAttention:
         batch_v = value.shape[0]
 
         # Linear projections
-        Q = query @ self.W_q   # (batch_q, d_model)
-        K = key @ self.W_k     # (batch_k, d_model)
-        V = value @ self.W_v   # (batch_v, d_model)
+        Q = query @ self.W_q  # (batch_q, d_model)
+        K = key @ self.W_k  # (batch_k, d_model)
+        V = value @ self.W_v  # (batch_v, d_model)
 
         # Reshape to (batch, 1, d_model) for single-sequence attention
         Q = Q.reshape(batch_q, 1, self.d_model)
@@ -190,10 +190,14 @@ class FusionEncoder:
 
         # Protocol-specific encoders (one per supported protocol)
         self.protocol_encoders = {
-            ProtocolType.WIFI_BEACON:  ProtocolSpecificEncoder(d_model, d_model, seed + 1),
-            ProtocolType.BLE_ADVB:     ProtocolSpecificEncoder(d_model, d_model, seed + 2),
-            ProtocolType.NR_BROADCAST: ProtocolSpecificEncoder(d_model, d_model, seed + 3),
-            ProtocolType.LORAWAN:      ProtocolSpecificEncoder(d_model, d_model, seed + 4),
+            ProtocolType.WIFI_BEACON: ProtocolSpecificEncoder(
+                d_model, d_model, seed + 1
+            ),
+            ProtocolType.BLE_ADVB: ProtocolSpecificEncoder(d_model, d_model, seed + 2),
+            ProtocolType.NR_BROADCAST: ProtocolSpecificEncoder(
+                d_model, d_model, seed + 3
+            ),
+            ProtocolType.LORAWAN: ProtocolSpecificEncoder(d_model, d_model, seed + 4),
         }
 
         self.attention = MultiHeadCrossAttention(d_model, n_heads, seed + 10)
@@ -201,9 +205,9 @@ class FusionEncoder:
         # Per-modality projection matrices — learn which dimensions of the
         # full embedding contribute to Q (spatial), K (temporal), V (signal)
         limit = np.sqrt(6.0 / (d_model * 2))
-        self.W_spatial  = rng.uniform(-limit, limit, (d_model, d_model))
+        self.W_spatial = rng.uniform(-limit, limit, (d_model, d_model))
         self.W_temporal = rng.uniform(-limit, limit, (d_model, d_model))
-        self.W_signal   = rng.uniform(-limit, limit, (d_model, d_model))
+        self.W_signal = rng.uniform(-limit, limit, (d_model, d_model))
 
     def encode_protocol_specific(
         self,
@@ -218,8 +222,7 @@ class FusionEncoder:
         output = np.zeros((len(tokens), self.d_model))
         for i, token in enumerate(tokens):
             enc = self.protocol_encoders.get(
-                token.protocol,
-                self.protocol_encoders[ProtocolType.WIFI_BEACON]
+                token.protocol, self.protocol_encoders[ProtocolType.WIFI_BEACON]
             )
             output[i] = enc.forward(embeddings[i])
         return output
@@ -245,9 +248,21 @@ class FusionEncoder:
             list of FusedToken — one per unique drone_id × timestamp
         """
         # 1. Encode each protocol
-        wifi_emb = self.encode_protocol_specific(wifi_tokens) if wifi_tokens else np.zeros((0, self.d_model))
-        ble_emb  = self.encode_protocol_specific(ble_tokens)  if ble_tokens  else np.zeros((0, self.d_model))
-        nr_emb   = self.encode_protocol_specific(nr_tokens)   if nr_tokens   else np.zeros((0, self.d_model))
+        wifi_emb = (
+            self.encode_protocol_specific(wifi_tokens)
+            if wifi_tokens
+            else np.zeros((0, self.d_model))
+        )
+        ble_emb = (
+            self.encode_protocol_specific(ble_tokens)
+            if ble_tokens
+            else np.zeros((0, self.d_model))
+        )
+        nr_emb = (
+            self.encode_protocol_specific(nr_tokens)
+            if nr_tokens
+            else np.zeros((0, self.d_model))
+        )
 
         all_tokens = wifi_tokens + ble_tokens + nr_tokens
         if not all_tokens:
@@ -279,8 +294,8 @@ class FusionEncoder:
 
             for proto_emb_list, proto_type in [
                 (wifi_by_ts.get(ts, []), ProtocolType.WIFI_BEACON),
-                (ble_by_ts.get(ts, []),  ProtocolType.BLE_ADVB),
-                (nr_by_ts.get(ts, []),   ProtocolType.NR_BROADCAST),
+                (ble_by_ts.get(ts, []), ProtocolType.BLE_ADVB),
+                (nr_by_ts.get(ts, []), ProtocolType.NR_BROADCAST),
             ]:
                 if proto_emb_list:
                     # Mean-pool within the same protocol at this timestamp
@@ -302,9 +317,9 @@ class FusionEncoder:
                 stacked = np.stack(proto_embs)  # (n_protocols, d_model)
 
                 # Per-modality projections (learnable) instead of fixed equal-thirds slicing
-                Q_raw = stacked @ self.W_spatial   # spatial → query
+                Q_raw = stacked @ self.W_spatial  # spatial → query
                 K_raw = stacked @ self.W_temporal  # temporal → key
-                V_raw = stacked @ self.W_signal    # signal → value
+                V_raw = stacked @ self.W_signal  # signal → value
 
                 # Mean-pool across protocols to obtain single Q/K/V vectors
                 Q_vec = Q_raw.mean(axis=0)

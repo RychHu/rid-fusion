@@ -27,10 +27,11 @@ def associate_observations(
     """
     config = config or FusionConfig()
     buckets: dict[tuple[str, int], list[RIDObservation]] = {}
-    for observation in sorted(
-        observations, key=lambda item: (item.source_timestamp_utc, item.observation_id)
-    ):
-        bucket = int(round(observation.source_timestamp_utc / config.association_time_window_s))
+    # Stable ties preserve input order. Random token IDs must not choose the reference.
+    for observation in sorted(observations, key=lambda item: item.source_timestamp_utc):
+        bucket = int(
+            round(observation.source_timestamp_utc / config.association_time_window_s)
+        )
         buckets.setdefault((observation.uas_id, bucket), []).append(observation)
 
     groups: list[ObservationGroup] = []
@@ -54,7 +55,9 @@ def associate_observations(
                 config.max_position_diff_m,
                 config.association_gate_sigma * math.sqrt(var_a + var_b),
             )
-            group.association_scores[item.observation_id] = max(0.0, 1.0 - distance / gate)
+            group.association_scores[item.observation_id] = max(
+                0.0, 1.0 - distance / gate
+            )
             if distance > gate:
                 group.identity_conflict = True
                 group.conflict_reasons.append(

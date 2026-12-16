@@ -17,7 +17,9 @@ class ReplaySession:
     def __init__(self, observations: list[RIDObservation], bucket_s: float = 1.0):
         if bucket_s <= 0:
             raise ValueError("bucket_s must be positive")
-        self.observations = sorted(observations, key=lambda o: (o.source_timestamp_utc, o.observation_id))
+        self.observations = sorted(
+            observations, key=lambda o: (o.source_timestamp_utc, o.observation_id)
+        )
         self.bucket_s = bucket_s
         self.frames: list[ReplayFrame] = []
         if self.observations:
@@ -36,7 +38,12 @@ class ReplaySession:
 
     def summary(self) -> dict:
         if not self.frames:
-            return {"frame_count": 0, "start": None, "end": None, "bucket_s": self.bucket_s}
+            return {
+                "frame_count": 0,
+                "start": None,
+                "end": None,
+                "bucket_s": self.bucket_s,
+            }
         return {
             "frame_count": len(self.frames),
             "start": self.frames[0].timestamp_utc,

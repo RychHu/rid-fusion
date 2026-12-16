@@ -16,11 +16,12 @@ Usage:
 
 import sys
 import os
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from rid_fusion.models import ProtocolType
 from rid_fusion.signals import RIDSignalSimulator, generate_drone_trajectory
-from rid_fusion.tokenizer import deduplicate_tokens, Tokenizer
+from rid_fusion.tokenizer import deduplicate_tokens
 
 
 def main():
@@ -41,7 +42,7 @@ def main():
 
     traj = generate_drone_trajectory(
         "DJI-Shenzhen-B7F2",
-        start_lat=22.5431,   # Shenzhen Nanshan
+        start_lat=22.5431,  # Shenzhen Nanshan
         start_lon=113.9544,
         start_alt=80.0,
         duration_s=20.0,
@@ -79,7 +80,9 @@ def main():
     print("  Deduped tokens: %d" % len(deduped))
     dedup_proto_counts = {}
     for t in deduped:
-        dedup_proto_counts[t.protocol.value] = dedup_proto_counts.get(t.protocol.value, 0) + 1
+        dedup_proto_counts[t.protocol.value] = (
+            dedup_proto_counts.get(t.protocol.value, 0) + 1
+        )
     for proto, count in sorted(dedup_proto_counts.items()):
         print("    %-16s: %3d" % (proto, count))
 
@@ -88,11 +91,17 @@ def main():
 
     # ── Verify information preservation ──
     print("\n--- Information Preservation Check ---")
-    with_sources = sum(1 for t in deduped if len(t.protocol_payload.get("dedup_sources", [])) >= 2)
-    print("  Tokens with 2+ source protocols: %d / %d (%.1f%%)" % (
-        with_sources, len(deduped),
-        with_sources / max(len(deduped), 1) * 100,
-    ))
+    with_sources = sum(
+        1 for t in deduped if len(t.protocol_payload.get("dedup_sources", [])) >= 2
+    )
+    print(
+        "  Tokens with 2+ source protocols: %d / %d (%.1f%%)"
+        % (
+            with_sources,
+            len(deduped),
+            with_sources / max(len(deduped), 1) * 100,
+        )
+    )
 
     if reduction > 40:
         print("  ✓ Significant cost reduction achieved")
@@ -101,14 +110,18 @@ def main():
 
     # Show example merged token
     if deduped:
-        multi = [t for t in deduped if len(t.protocol_payload.get("dedup_sources", [])) >= 2]
+        multi = [
+            t for t in deduped if len(t.protocol_payload.get("dedup_sources", [])) >= 2
+        ]
         if multi:
             example = multi[0]
             print("\n  Example merged token:")
             print("    drone_id: %s" % example.drone_id)
             print("    ts: %.1fs" % example.timestamp_utc)
             print("    position: (%.4f, %.4f)" % (example.lat_deg, example.lon_deg))
-            print("    sources:  %s" % example.protocol_payload.get("dedup_sources", []))
+            print(
+                "    sources:  %s" % example.protocol_payload.get("dedup_sources", [])
+            )
 
     print("\n--- Patent Mapping ---")
     print("  This embodiment demonstrates:")

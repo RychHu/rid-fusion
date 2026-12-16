@@ -25,7 +25,15 @@ from rid_fusion.models import (
 from rid_fusion.fusion import RIDFusionEngine
 
 __all__ = [
-    "ProtocolType", "ObjectClass", "SpatioTemporalToken", "TokenSequence",
-    "FusedToken", "Detection", "FusionConfig", "RIDObservation",
-    "ObservationGroup", "FusedState", "RIDFusionEngine",
+    "ProtocolType",
+    "ObjectClass",
+    "SpatioTemporalToken",
+    "TokenSequence",
+    "FusedToken",
+    "Detection",
+    "FusionConfig",
+    "RIDObservation",
+    "ObservationGroup",
+    "FusedState",
+    "RIDFusionEngine",
 ]

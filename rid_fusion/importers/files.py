@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 import csv
 import hashlib
 import json
+import math
 from pathlib import Path
 from ..models import ProtocolType, RIDObservation
 
@@ -46,9 +47,15 @@ class ImportResult:
             "accepted_rows": self.accepted_rows,
             "rejected_rows": self.rejected_rows,
             "target_count": len({o.uas_id for o in self.observations}),
-            "protocol_distribution": _counts(o.protocol.value for o in self.observations),
-            "time_start": min((o.source_timestamp_utc for o in self.observations), default=None),
-            "time_end": max((o.source_timestamp_utc for o in self.observations), default=None),
+            "protocol_distribution": _counts(
+                o.protocol.value for o in self.observations
+            ),
+            "time_start": min(
+                (o.source_timestamp_utc for o in self.observations), default=None
+            ),
+            "time_end": max(
+                (o.source_timestamp_utc for o in self.observations), default=None
+            ),
             "issues": self.issues,
         }
 
@@ -60,10 +67,13 @@ def _counts(values) -> dict:
     return result
 
 
-def _optional_float(value):
+def _optional_float(value: object) -> float | None:
     if value is None or str(value).strip().lower() in {"", "none", "null", "nan"}:
         return None
-    return float(value)
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("numeric fields must be finite")
+    return number
 
 
 def _first(row: dict, *names):
@@ -73,14 +83,20 @@ def _first(row: dict, *names):
     return None
 
 
-def _row_to_observation(row: dict, row_number: int, source_digest: str) -> RIDObservation:
+def _row_to_observation(
+    row: dict, row_number: int, source_digest: str
+) -> RIDObservation:
     uas_id = str(_first(row, "uas_id", "drone_id", "target_id") or "").strip()
     if not uas_id:
         raise ValueError("missing uas_id/drone_id")
-    protocol_text = str(_first(row, "protocol", "protocol_type", "source") or "").strip().upper()
+    protocol_text = (
+        str(_first(row, "protocol", "protocol_type", "source") or "").strip().upper()
+    )
     if protocol_text not in PROTOCOL_ALIASES:
         raise ValueError(f"unsupported protocol: {protocol_text or '<empty>'}")
-    timestamp = _optional_float(_first(row, "timestamp_utc", "source_timestamp_utc", "timestamp"))
+    timestamp = _optional_float(
+        _first(row, "timestamp_utc", "source_timestamp_utc", "timestamp")
+    )
     lat = _optional_float(_first(row, "lat_deg", "lat", "latitude"))
     lon = _optional_float(_first(row, "lon_deg", "lon", "longitude"))
     if timestamp is None or lat is None or lon is None:
@@ -88,10 +104,18 @@ def _row_to_observation(row: dict, row_number: int, source_digest: str) -> RIDOb
     if not -90 <= lat <= 90 or not -180 <= lon <= 180:
         raise ValueError("latitude or longitude out of range")
 
-    horizontal_variance = _optional_float(_first(row, "horizontal_variance_m2", "position_variance_m2"))
-    vertical_variance = _optional_float(_first(row, "vertical_variance_m2", "altitude_variance_m2"))
+    horizontal_variance = _optional_float(
+        _first(row, "horizontal_variance_m2", "position_variance_m2")
+    )
+    vertical_variance = _optional_float(
+        _first(row, "vertical_variance_m2", "altitude_variance_m2")
+    )
     velocity_variance = _optional_float(_first(row, "velocity_variance_ms2"))
-    for name, value in (("horizontal_variance_m2", horizontal_variance), ("vertical_variance_m2", vertical_variance), ("velocity_variance_ms2", velocity_variance)):
+    for name, value in (
+        ("horizontal_variance_m2", horizontal_variance),
+        ("vertical_variance_m2", vertical_variance),
+        ("velocity_variance_ms2", velocity_variance),
+    ):
         if value is not None and value <= 0:
             raise ValueError(f"{name} must be positive")
 
@@ -99,14 +123,17 @@ def _row_to_observation(row: dict, row_number: int, source_digest: str) -> RIDOb
     digest = hashlib.sha256((source_digest + canonical).encode("utf-8")).hexdigest()
     receive_time = _optional_float(_first(row, "receive_timestamp_utc"))
     return RIDObservation(
-        observation_id=str(_first(row, "observation_id") or f"row-{row_number}-{digest[:12]}"),
+        observation_id=str(
+            _first(row, "observation_id") or f"row-{row_number}-{digest[:12]}"
+        ),
         uas_id=uas_id,
         protocol=PROTOCOL_ALIASES[protocol_text],
         transport_type=str(_first(row, "transport_type") or protocol_text),
         receiver_id=str(_first(row, "receiver_id") or ""),
         source_timestamp_utc=timestamp,
         receive_timestamp_utc=timestamp if receive_time is None else receive_time,
-        lat_deg=lat, lon_deg=lon,
+        lat_deg=lat,
+        lon_deg=lon,
         alt_m=_optional_float(_first(row, "alt_m", "alt", "altitude")),
         vx_ms=_optional_float(_first(row, "vx_ms")),
         vy_ms=_optional_float(_first(row, "vy_ms")),
@@ -116,7 +143,10 @@ def _row_to_observation(row: dict, row_number: int, source_digest: str) -> RIDOb
         horizontal_variance_m2=horizontal_variance or 100.0,
         vertical_variance_m2=vertical_variance or 225.0,
         velocity_variance_ms2=velocity_variance or 4.0,
-        valid_fields={name: _first(row, name) not in (None, "") for name in ("alt_m", "vx_ms", "vy_ms", "vz_ms", "rssi_dbm", "snr_db")},
+        valid_fields={
+            name: _first(row, name) not in (None, "")
+            for name in ("alt_m", "vx_ms", "vy_ms", "vz_ms", "rssi_dbm", "snr_db")
+        },
         source_digest=digest,
         metadata={"row_number": row_number},
     )
@@ -128,7 +158,11 @@ def _read_rows(path: Path) -> list[dict]:
         with path.open("r", encoding="utf-8-sig", newline="") as stream:
             return list(csv.DictReader(stream))
     if suffix == ".jsonl":
-        return [json.loads(line) for line in path.read_text(encoding="utf-8-sig").splitlines() if line.strip()]
+        return [
+            json.loads(line)
+            for line in path.read_text(encoding="utf-8-sig").splitlines()
+            if line.strip()
+        ]
     if suffix == ".json":
         data = json.loads(path.read_text(encoding="utf-8-sig"))
         if isinstance(data, dict):
@@ -140,6 +174,7 @@ def _read_rows(path: Path) -> list[dict]:
 
 
 def load_observation_file(path: str | Path) -> ImportResult:
+    """Parse a file, recording rejected rows separately from valid evidence."""
     source = Path(path).expanduser().resolve()
     if not source.is_file():
         raise FileNotFoundError(source)

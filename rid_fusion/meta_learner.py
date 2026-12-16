@@ -40,6 +40,7 @@ class MAMLAdapter:
         seed: int = 42,
     ):
         rng = np.random.default_rng(seed)
+        self.rng = rng
         self.input_dim = input_dim
         self.hidden_dim = hidden_dim
         self.inner_lr = inner_lr
@@ -88,13 +89,13 @@ class MAMLAdapter:
     ) -> list[float]:
         """
         Meta-training on known protocols (Wi-Fi, BLE).
-        
+
         Args:
             source_protocols: list of protocol labels
             source_tokens: list of token batches (one per protocol)
             source_embeddings: list of embedding arrays (one per protocol, via Tokenizer)
             n_episodes: number of meta-training episodes
-        
+
         Returns:
             training loss history
         """
@@ -102,16 +103,20 @@ class MAMLAdapter:
 
         for episode in range(n_episodes):
             # 1. Sample a source protocol
-            idx = np.random.randint(0, len(source_protocols))
+            idx = self.rng.integers(0, len(source_protocols))
             all_x = source_embeddings[idx]
-            all_y = source_targets[idx] if source_targets is not None else source_embeddings[idx]
+            all_y = (
+                source_targets[idx]
+                if source_targets is not None
+                else source_embeddings[idx]
+            )
 
             n = len(all_x)
             if n < 12:
                 continue
 
             # 2. Split into support and query sets
-            perm = np.random.permutation(n)
+            perm = self.rng.permutation(n)
             support_idx = perm[:10]
             query_idx = perm[10:20]
 
@@ -122,8 +127,10 @@ class MAMLAdapter:
 
             # 3. Inner loop: adapt on support set
             W_adapted, b_adapted = self._inner_update(
-                copy.deepcopy(self.W), copy.deepcopy(self.b),
-                support_x, support_y,
+                copy.deepcopy(self.W),
+                copy.deepcopy(self.b),
+                support_x,
+                support_y,
             )
 
             # 4. Outer loop: compute loss on query set
@@ -161,7 +168,9 @@ class MAMLAdapter:
             copy.deepcopy(self.W),
             copy.deepcopy(self.b),
             support_embeddings[:n_shots],
-            support_targets[:n_shots] if support_targets is not None else support_embeddings[:n_shots],
+            support_targets[:n_shots]
+            if support_targets is not None
+            else support_embeddings[:n_shots],
         )
 
         adapted = MAMLAdapter(
@@ -180,43 +189,44 @@ def simulate_meta_learning_demo(
     seed: int = 42,
 ) -> dict:
     """
-    Demonstrate meta-learning for cross-city protocol adaptation.
+    Demonstrate meta-learning for cross-protocol embedding reconstruction.
 
     Scenario:
       - Train on Wi-Fi + BLE tokens (Chengdu)
-      - Adapt to 4G/5G NR tokens (Shenzhen) with 10 samples
+      - Adapt to NR tokens from the same trajectory with 10 samples
       - Measure adaptation loss
     """
     from rid_fusion.signals import RIDSignalSimulator, generate_drone_trajectory
     from rid_fusion.tokenizer import Tokenizer
 
-    rng = np.random.default_rng(seed)
     tokenizer = Tokenizer(hidden_dim=128, seed=seed)
 
     # ── Source domain: Wi-Fi + BLE (Chengdu) ──
     sim_wifi = RIDSignalSimulator([ProtocolType.WIFI_BEACON], seed=seed)
-    sim_ble  = RIDSignalSimulator([ProtocolType.BLE_ADVB], seed=seed + 100)
+    sim_ble = RIDSignalSimulator([ProtocolType.BLE_ADVB], seed=seed + 100)
 
     traj = generate_drone_trajectory(
         "DJI-Chengdu-001",
-        start_lat=30.57, start_lon=104.07, start_alt=100.0,
+        start_lat=30.57,
+        start_lon=104.07,
+        start_alt=100.0,
         duration_s=60.0,
     )
 
     wifi_tokens = []
     ble_tokens = []
     for pt in traj:
-        wifi_tokens.extend(sim_wifi.observe(**{k: pt[k] for k in pt if k in pt}))
-        ble_tokens.extend(sim_ble.observe(**{k: pt[k] for k in pt if k in pt}))
+        wifi_tokens.extend(sim_wifi.observe(**pt))
+        ble_tokens.extend(sim_ble.observe(**pt))
 
     wifi_emb = tokenizer.encode_batch(wifi_tokens)
-    ble_emb  = tokenizer.encode_batch(ble_tokens)
+    ble_emb = tokenizer.encode_batch(ble_tokens)
 
-    # ── Target domain: 4G NR (Shenzhen) ──
+    # ── Target domain: NR (same trajectory) ──
     sim_nr = RIDSignalSimulator([ProtocolType.NR_BROADCAST], seed=seed + 200)
     nr_tokens = []
     for pt in traj:
-        nr_tokens.extend(sim_nr.observe(**{k: pt[k] for k in pt if k in pt}))
+        nr_tokens.extend(sim_nr.observe(**pt))
     nr_emb = tokenizer.encode_batch(nr_tokens)
 
     # ── Meta-train on source protocols ──
@@ -228,28 +238,34 @@ def simulate_meta_learning_demo(
         n_episodes=50,
     )
 
-    # ── Adapt to new protocol (10-shot) ──
+    # Reserve disjoint target samples for evaluation.
+    shots = 10
+    query = nr_emb[shots : shots + 20]
+    if not len(query):
+        raise ValueError("Not enough target observations for held-out evaluation")
     adapted = maml.adapt_to_new_protocol(
-        support_tokens=nr_tokens,
-        support_embeddings=nr_emb,
-        n_shots=10,
+        support_tokens=nr_tokens[:shots],
+        support_embeddings=nr_emb[:shots],
+        n_shots=shots,
     )
 
     # ── Evaluate adaptation ──
     # Compare: (a) naive projection (random weights) vs (b) meta-learned adaptation
     rng_rand = np.random.default_rng(seed + 999)
     W_random = rng_rand.normal(0, 0.02, (128, 128))
-    loss_random = np.mean((nr_emb[:20] @ W_random - nr_emb[:20]) ** 2)
-    loss_adapted = np.mean((nr_emb[:20] @ adapted.W - nr_emb[:20]) ** 2)
+    loss_random = np.mean((query @ W_random - query) ** 2)
+    loss_before = maml._loss(query, query)
+    loss_adapted = adapted._loss(query, query)
 
     return {
         "meta_train_losses": losses,
         "random_projection_loss": float(loss_random),
-        "unadapted_query_loss": float(loss_random),
+        "unadapted_query_loss": float(loss_before),
         "adapted_loss": float(loss_adapted),
-        "improvement_factor": float(loss_random / max(loss_adapted, 1e-8)),
+        "improvement_factor": float(loss_before / max(loss_adapted, 1e-8)),
         "n_source_tokens": {"wifi": len(wifi_tokens), "ble": len(ble_tokens)},
         "n_target_tokens": len(nr_tokens),
-        "n_adaptation_shots": 10,
-        "evaluation_target": "normalised physical state [lat, lon, alt, vx, vy, vz]",
+        "n_adaptation_shots": shots,
+        "n_query_samples": len(query),
+        "evaluation_target": "held-out NR embedding reconstruction (MSE)",
     }

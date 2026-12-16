@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 PROTOCOL_PROFILES = {
     ProtocolType.WIFI_BEACON: {
         "range_m": 1000,
-        "pos_error_std_m": 3.0,          # GPS-level accuracy
+        "pos_error_std_m": 3.0,  # GPS-level accuracy
         "alt_error_std_m": 5.0,
         "vel_error_std_ms": 0.3,
         "rssi_range_dbm": (-70, -30),
@@ -41,20 +41,20 @@ PROTOCOL_PROFILES = {
     },
     ProtocolType.BLE_ADVB: {
         "range_m": 300,
-        "pos_error_std_m": 5.0,          # BLE positioning less accurate
+        "pos_error_std_m": 5.0,  # BLE positioning less accurate
         "alt_error_std_m": 8.0,
         "vel_error_std_ms": 0.5,
         "rssi_range_dbm": (-85, -45),
         "snr_range_db": (5, 20),
-        "detection_prob": 0.85,          # BLE more likely to miss
+        "detection_prob": 0.85,  # BLE more likely to miss
         "has_drone_id": True,
         "has_altitude": True,
-        "has_velocity": False,           # BLE ADVB typically no velocity
+        "has_velocity": False,  # BLE ADVB typically no velocity
         "fields_available": ["drone_id", "lat", "lon", "alt", "rssi"],
     },
     ProtocolType.NR_BROADCAST: {
         "range_m": 3000,
-        "pos_error_std_m": 2.0,          # 5G positioning very accurate
+        "pos_error_std_m": 2.0,  # 5G positioning very accurate
         "alt_error_std_m": 3.0,
         "vel_error_std_ms": 0.2,
         "rssi_range_dbm": (-90, -50),
@@ -63,11 +63,21 @@ PROTOCOL_PROFILES = {
         "has_drone_id": True,
         "has_altitude": True,
         "has_velocity": True,
-        "fields_available": ["drone_id", "lat", "lon", "alt", "vx", "vy", "vz", "rssi", "snr"],
+        "fields_available": [
+            "drone_id",
+            "lat",
+            "lon",
+            "alt",
+            "vx",
+            "vy",
+            "vz",
+            "rssi",
+            "snr",
+        ],
     },
     ProtocolType.LORAWAN: {
         "range_m": 5000,
-        "pos_error_std_m": 20.0,         # LoRaWAN TDOA coarse
+        "pos_error_std_m": 20.0,  # LoRaWAN TDOA coarse
         "alt_error_std_m": 25.0,
         "vel_error_std_ms": 1.0,
         "rssi_range_dbm": (-120, -80),
@@ -84,6 +94,7 @@ PROTOCOL_PROFILES = {
 # ═══════════════════════════════════════════════════════════
 # Signal generator
 # ═══════════════════════════════════════════════════════════
+
 
 class RIDSignalSimulator:
     """
@@ -129,8 +140,12 @@ class RIDSignalSimulator:
 
             # Detection check
             if self.rng.random() > profile["detection_prob"]:
-                logger.debug("Missed detection: drone=%s protocol=%s ts=%.1f",
-                             drone_id, proto.value, timestamp_utc)
+                logger.debug(
+                    "Missed detection: drone=%s protocol=%s ts=%.1f",
+                    drone_id,
+                    proto.value,
+                    timestamp_utc,
+                )
                 continue  # missed detection
 
             token = SpatioTemporalToken(
@@ -147,10 +162,14 @@ class RIDSignalSimulator:
             lon_m_per_deg = 111320.0 * max(cos_lat, 1e-3)
 
             if "lat" in profile["fields_available"]:
-                token.lat_deg = lat_deg + self.rng.normal(0, profile["pos_error_std_m"] / 111320)
+                token.lat_deg = lat_deg + self.rng.normal(
+                    0, profile["pos_error_std_m"] / 111320
+                )
                 token.lat_error_m = profile["pos_error_std_m"]
             if "lon" in profile["fields_available"]:
-                token.lon_deg = lon_deg + self.rng.normal(0, profile["pos_error_std_m"] / lon_m_per_deg)
+                token.lon_deg = lon_deg + self.rng.normal(
+                    0, profile["pos_error_std_m"] / lon_m_per_deg
+                )
                 token.lon_error_m = profile["pos_error_std_m"]
             if "alt" in profile["fields_available"]:
                 token.alt_m = alt_m + self.rng.normal(0, profile["alt_error_std_m"])
@@ -232,16 +251,18 @@ def generate_drone_trajectory(
         delta_lon = rng.normal(0, 0.5) / lon_m_per_deg
         delta_alt = rng.normal(0, 1.0)
 
-        points.append({
-            "drone_id": drone_id,
-            "timestamp_utc": t,
-            "lat_deg": start_lat + vx * t / 111320 + delta_lat,
-            "lon_deg": start_lon + vy * t / lon_m_per_deg + delta_lon,
-            "alt_m": start_alt + delta_alt,
-            "vx_ms": vx + rng.normal(0, 0.1),
-            "vy_ms": vy + rng.normal(0, 0.1),
-            "vz_ms": rng.normal(0, 0.05),
-        })
+        points.append(
+            {
+                "drone_id": drone_id,
+                "timestamp_utc": t,
+                "lat_deg": start_lat + vx * t / 111320 + delta_lat,
+                "lon_deg": start_lon + vy * t / lon_m_per_deg + delta_lon,
+                "alt_m": start_alt + delta_alt,
+                "vx_ms": vx + rng.normal(0, 0.1),
+                "vy_ms": vy + rng.normal(0, 0.1),
+                "vz_ms": rng.normal(0, 0.05),
+            }
+        )
 
     return points
 
@@ -304,16 +325,19 @@ def generate_complex_trajectory(
             hover_s = wp_a.get("hover_s", hover_duration_s)
             n_steps = max(1, int(hover_s / dt_s))
             for _ in range(n_steps):
-                points.append({
-                    "drone_id": drone_id,
-                    "timestamp_utc": t_global,
-                    "lat_deg": lat_a + rng.normal(0, 0.3) / 111320,
-                    "lon_deg": lon_a + rng.normal(0, 0.3) / (111320 * max(cos_lat, 1e-3)),
-                    "alt_m": alt_a + rng.normal(0, 0.3),
-                    "vx_ms": rng.normal(0, 0.05),
-                    "vy_ms": rng.normal(0, 0.05),
-                    "vz_ms": rng.normal(0, 0.05),
-                })
+                points.append(
+                    {
+                        "drone_id": drone_id,
+                        "timestamp_utc": t_global,
+                        "lat_deg": lat_a + rng.normal(0, 0.3) / 111320,
+                        "lon_deg": lon_a
+                        + rng.normal(0, 0.3) / (111320 * max(cos_lat, 1e-3)),
+                        "alt_m": alt_a + rng.normal(0, 0.3),
+                        "vx_ms": rng.normal(0, 0.05),
+                        "vy_ms": rng.normal(0, 0.05),
+                        "vz_ms": rng.normal(0, 0.05),
+                    }
+                )
                 t_global += dt_s
             continue
 
@@ -342,16 +366,18 @@ def generate_complex_trajectory(
             vy = speed * u_lat + rng.normal(0, 0.1)
             vz = speed * u_alt + rng.normal(0, 0.05)
 
-            points.append({
-                "drone_id": drone_id,
-                "timestamp_utc": t_global,
-                "lat_deg": cur_lat,
-                "lon_deg": cur_lon,
-                "alt_m": cur_alt,
-                "vx_ms": vx,
-                "vy_ms": vy,
-                "vz_ms": vz,
-            })
+            points.append(
+                {
+                    "drone_id": drone_id,
+                    "timestamp_utc": t_global,
+                    "lat_deg": cur_lat,
+                    "lon_deg": cur_lon,
+                    "alt_m": cur_alt,
+                    "vx_ms": vx,
+                    "vy_ms": vy,
+                    "vz_ms": vz,
+                }
+            )
             t_global += actual_dt
 
         # Hover at arrival waypoint
@@ -359,16 +385,19 @@ def generate_complex_trajectory(
         if hover_s > 0:
             n_hover = max(1, int(hover_s / dt_s))
             for _ in range(n_hover):
-                points.append({
-                    "drone_id": drone_id,
-                    "timestamp_utc": t_global,
-                    "lat_deg": lat_b + rng.normal(0, 0.3) / 111320.0,
-                    "lon_deg": lon_b + rng.normal(0, 0.3) / (111320.0 * max(cos_lat, 1e-3)),
-                    "alt_m": alt_b + rng.normal(0, 0.3),
-                    "vx_ms": rng.normal(0, 0.05),
-                    "vy_ms": rng.normal(0, 0.05),
-                    "vz_ms": rng.normal(0, 0.05),
-                })
+                points.append(
+                    {
+                        "drone_id": drone_id,
+                        "timestamp_utc": t_global,
+                        "lat_deg": lat_b + rng.normal(0, 0.3) / 111320.0,
+                        "lon_deg": lon_b
+                        + rng.normal(0, 0.3) / (111320.0 * max(cos_lat, 1e-3)),
+                        "alt_m": alt_b + rng.normal(0, 0.3),
+                        "vx_ms": rng.normal(0, 0.05),
+                        "vy_ms": rng.normal(0, 0.05),
+                        "vz_ms": rng.normal(0, 0.05),
+                    }
+                )
                 t_global += dt_s
 
     return points

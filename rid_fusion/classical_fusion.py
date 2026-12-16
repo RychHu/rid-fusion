@@ -23,18 +23,21 @@ def _weighted(
 def fuse_group_covariance_weighted(
     group: ObservationGroup, config: FusionConfig | None = None
 ) -> FusedState:
+    """Weight each available component by inverse variance, retaining evidence IDs."""
     config = config or FusionConfig()
 
-    def position_values(name: str):
+    def position_values(name: str) -> list[tuple[float, float, RIDObservation]]:
         result = []
         for observation in group.observations:
             value = getattr(observation, name)
             if value is not None:
-                variance = observation.horizontal_variance_m2 or config.max_position_diff_m**2
+                variance = (
+                    observation.horizontal_variance_m2 or config.max_position_diff_m**2
+                )
                 result.append((value, max(variance, config.min_variance), observation))
         return result
 
-    def velocity_values(name: str):
+    def velocity_values(name: str) -> list[tuple[float, float, RIDObservation]]:
         result = []
         for observation in group.observations:
             value = getattr(observation, name)
@@ -60,7 +63,9 @@ def fuse_group_covariance_weighted(
             protocol_weights[protocol] += weight / 2.0
     total = sum(protocol_weights.values())
     if total:
-        protocol_weights = defaultdict(float, {k: v / total for k, v in protocol_weights.items()})
+        protocol_weights = defaultdict(
+            float, {k: v / total for k, v in protocol_weights.items()}
+        )
     return FusedState(
         track_key=group.track_key,
         timestamp_utc=group.window_end_utc,
@@ -73,7 +78,9 @@ def fuse_group_covariance_weighted(
         covariance_diag=[lat_var, lon_var, alt_var, vx_var, vy_var, vz_var],
         protocol_weights=dict(protocol_weights),
         used_observation_ids=[o.observation_id for o in group.observations],
-        source_protocols=sorted({o.protocol for o in group.observations}, key=lambda p: p.value),
+        source_protocols=sorted(
+            {o.protocol for o in group.observations}, key=lambda p: p.value
+        ),
         identity_conflict=group.identity_conflict,
         config_digest=config.digest,
     )

@@ -222,12 +222,12 @@
                 </StackPanel></ScrollViewer>
 
                 <!-- Adaptation -->
-                <ScrollViewer x:Name="PageAdapt" Visibility="Collapsed"><StackPanel Margin="26,24"><TextBlock Text="少样本适配" Style="{StaticResource PageTitle}"/><TextBlock Text="使用物理状态标签和独立查询集评估，不再使用恒等重建" Style="{StaticResource Muted}" Margin="0,6,0,18"/>
+                <ScrollViewer x:Name="PageAdapt" Visibility="Collapsed"><StackPanel Margin="26,24"><TextBlock Text="少样本适配" Style="{StaticResource PageTitle}"/><TextBlock Text="在同一模拟轨迹上，用未参与适配的样本评估 NR 嵌入重建误差" Style="{StaticResource Muted}" Margin="0,6,0,18"/>
                     <Border Style="{StaticResource CardBorder}"><StackPanel Orientation="Horizontal"><TextBlock Text="随机种子" VerticalAlignment="Center" Margin="0,0,10,0"/><TextBox x:Name="AdaptSeed" Text="42" Style="{StaticResource Input}" Width="110"/><Button x:Name="RunAdapt" Content="运行适配评估" Style="{StaticResource PrimaryButton}" Margin="12,0,0,0"/></StackPanel></Border>
                     <Grid Margin="0,16,0,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
                         <Border Grid.Column="0" Style="{StaticResource CardBorder}" Margin="0,0,6,0"><StackPanel><TextBlock Text="适配前损失" Style="{StaticResource Muted}"/><TextBlock x:Name="AdaptBefore" Text="—" FontSize="24" FontWeight="SemiBold" Foreground="#F0A04B" Margin="0,6"/><TextBlock Text="独立查询集" Style="{StaticResource Muted}"/></StackPanel></Border>
                         <Border Grid.Column="1" Style="{StaticResource CardBorder}" Margin="6,0"><StackPanel><TextBlock Text="适配后损失" Style="{StaticResource Muted}"/><TextBlock x:Name="AdaptAfter" Text="—" FontSize="24" FontWeight="SemiBold" Foreground="#58C792" Margin="0,6"/><TextBlock Text="独立查询集" Style="{StaticResource Muted}"/></StackPanel></Border>
-                        <Border Grid.Column="2" Style="{StaticResource CardBorder}" Margin="6,0,0,0"><StackPanel><TextBlock Text="改善倍数" Style="{StaticResource Muted}"/><TextBlock x:Name="AdaptGain" Text="—" FontSize="24" FontWeight="SemiBold" Foreground="#10A37F" Margin="0,6"/><TextBlock Text="物理状态目标" Style="{StaticResource Muted}"/></StackPanel></Border>
+                        <Border Grid.Column="2" Style="{StaticResource CardBorder}" Margin="6,0,0,0"><StackPanel><TextBlock Text="改善倍数" Style="{StaticResource Muted}"/><TextBlock x:Name="AdaptGain" Text="—" FontSize="24" FontWeight="SemiBold" Foreground="#10A37F" Margin="0,6"/><TextBlock Text="嵌入重建" Style="{StaticResource Muted}"/></StackPanel></Border>
                     </Grid><Border Style="{StaticResource CardBorder}" Margin="0,16,0,0"><TextBlock x:Name="AdaptInfo" Text="支持集用于更新，查询集来自未参与更新的后续样本。" Style="{StaticResource Muted}" TextWrapping="Wrap"/></Border>
                 </StackPanel></ScrollViewer>
 

@@ -19,17 +19,33 @@ from .scenarios import PRESETS, get_preset, list_presets
 
 PROTOCOL_OPTIONS = {
     "wifi_ble": [ProtocolType.WIFI_BEACON, ProtocolType.BLE_ADVB],
-    "wifi_ble_nr": [ProtocolType.WIFI_BEACON, ProtocolType.BLE_ADVB, ProtocolType.NR_BROADCAST],
+    "wifi_ble_nr": [
+        ProtocolType.WIFI_BEACON,
+        ProtocolType.BLE_ADVB,
+        ProtocolType.NR_BROADCAST,
+    ],
     "wifi": [ProtocolType.WIFI_BEACON],
-    "all": [ProtocolType.WIFI_BEACON, ProtocolType.BLE_ADVB, ProtocolType.NR_BROADCAST, ProtocolType.LORAWAN],
+    "all": [
+        ProtocolType.WIFI_BEACON,
+        ProtocolType.BLE_ADVB,
+        ProtocolType.NR_BROADCAST,
+        ProtocolType.LORAWAN,
+    ],
 }
 
 
-def validate_fusion_args(args) -> None:
+def validate_fusion_args(args: argparse.Namespace) -> None:
+    """Reject invalid simulation parameters before generating data."""
     checks = (
-        ("lat", -90, 90), ("lon", -180, 180), ("alt", -500, 10_000),
-        ("duration", 1, 3600), ("dt", 0.1, 60), ("speed", 0, 150),
-        ("heading", 0, 360), ("wind", 0, 100), ("precipitation", 0, 500),
+        ("lat", -90, 90),
+        ("lon", -180, 180),
+        ("alt", -500, 10_000),
+        ("duration", 1, 3600),
+        ("dt", 0.1, 60),
+        ("speed", 0, 150),
+        ("heading", 0, 360),
+        ("wind", 0, 100),
+        ("precipitation", 0, 500),
         ("visibility", 1, 100_000),
     )
     if not args.drone or len(args.drone) > 64:
@@ -72,49 +88,80 @@ def _result_payload(result: dict) -> dict:
         "latest_evidence_count": len(states[-1].used_observation_ids) if states else 0,
         "trajectory": [
             {
-                "drone_id": p["drone_id"], "timestamp": p["timestamp_utc"],
-                "lat": p["lat_deg"], "lon": p["lon_deg"], "alt": p["alt_m"],
+                "drone_id": p["drone_id"],
+                "timestamp": p["timestamp_utc"],
+                "lat": p["lat_deg"],
+                "lon": p["lon_deg"],
+                "alt": p["alt_m"],
             }
             for p in result.get("trajectory", [])
         ],
         "states": [_state_payload(state) for state in states],
-        "anomalies": [event.to_dict() if hasattr(event, "to_dict") else event for event in result.get("anomalies", [])],
+        "anomalies": [
+            event.to_dict() if hasattr(event, "to_dict") else event
+            for event in result.get("anomalies", [])
+        ],
     }
     if "targets" in result:
         payload["targets"] = result["targets"]
     return payload
 
 
-def _engine(args) -> RIDFusionEngine:
-    return RIDFusionEngine(PROTOCOL_OPTIONS[args.protocols], seed=args.seed, enable_dedup=False)
-
-
-def fusion(args) -> dict:
-    validate_fusion_args(args)
-    result = _engine(args).run_on_trajectory(
-        args.drone, args.lat, args.lon, args.alt, args.duration, args.dt,
-        args.speed, args.heading, args.wind, args.precipitation, args.visibility,
+def _engine(args: argparse.Namespace) -> RIDFusionEngine:
+    return RIDFusionEngine(
+        PROTOCOL_OPTIONS[args.protocols], seed=args.seed, enable_dedup=False
     )
+
+
+def _simulate(args: argparse.Namespace) -> dict:
+    """Share one validated simulation path across fusion, comparison and export."""
+    validate_fusion_args(args)
+    return _engine(args).run_on_trajectory(
+        args.drone,
+        args.lat,
+        args.lon,
+        args.alt,
+        args.duration,
+        args.dt,
+        args.speed,
+        args.heading,
+        args.wind,
+        args.precipitation,
+        args.visibility,
+    )
+
+
+def fusion(args: argparse.Namespace) -> dict:
+    """Return a single track in the desktop JSON format."""
+    result = _simulate(args)
     return _result_payload(result)
 
 
-def presets(args) -> dict:
+def presets(args: argparse.Namespace) -> dict:
+    """List available scenarios or run the selected preset."""
     if not args.key:
         return {"presets": list_presets()}
     scenario = get_preset(args.key)
     scenario.validate()
-    engine = RIDFusionEngine(PROTOCOL_OPTIONS[scenario.protocols], seed=scenario.seed, enable_dedup=False)
+    engine = RIDFusionEngine(
+        PROTOCOL_OPTIONS[scenario.protocols], seed=scenario.seed, enable_dedup=False
+    )
     targets = [asdict(target) for target in scenario.targets]
     result = engine.run_multi_target(
-        targets, scenario.duration_s, scenario.dt_s, scenario.wind_speed_ms,
-        scenario.precipitation_mmh, scenario.visibility_m,
+        targets,
+        scenario.duration_s,
+        scenario.dt_s,
+        scenario.wind_speed_ms,
+        scenario.precipitation_mmh,
+        scenario.visibility_m,
     )
     payload = _result_payload(result)
     payload["scenario"] = scenario.to_dict()
     return payload
 
 
-def multi_fusion(args) -> dict:
+def multi_fusion(args: argparse.Namespace) -> dict:
+    """Build a spaced set of targets and simulate them together."""
     validate_fusion_args(args)
     if not 1 <= args.count <= 20:
         raise ValueError("count must be between 1 and 20")
@@ -125,21 +172,30 @@ def multi_fusion(args) -> dict:
         angle = 2 * math.pi * index / max(args.count, 1)
         north = args.spacing_m * math.sin(angle)
         east = args.spacing_m * math.cos(angle)
-        targets.append({
-            "drone_id": f"{args.drone}-{index + 1:02d}",
-            "start_lat": args.lat + north / 111_320.0,
-            "start_lon": args.lon + east / (111_320.0 * max(math.cos(math.radians(args.lat)), 1e-3)),
-            "start_alt": args.alt + index * args.altitude_step_m,
-            "speed_ms": args.speed,
-            "heading_deg": (args.heading + index * args.heading_step_deg) % 360,
-        })
+        targets.append(
+            {
+                "drone_id": f"{args.drone}-{index + 1:02d}",
+                "start_lat": args.lat + north / 111_320.0,
+                "start_lon": args.lon
+                + east / (111_320.0 * max(math.cos(math.radians(args.lat)), 1e-3)),
+                "start_alt": args.alt + index * args.altitude_step_m,
+                "speed_ms": args.speed,
+                "heading_deg": (args.heading + index * args.heading_step_deg) % 360,
+            }
+        )
     result = _engine(args).run_multi_target(
-        targets, args.duration, args.dt, args.wind, args.precipitation, args.visibility,
+        targets,
+        args.duration,
+        args.dt,
+        args.wind,
+        args.precipitation,
+        args.visibility,
     )
     return _result_payload(result)
 
 
-def file_analysis(args) -> dict:
+def file_analysis(args: argparse.Namespace) -> dict:
+    """Process imported rows and build a separate replay timeline."""
     imported = load_observation_file(args.path)
     engine = RIDFusionEngine(list(ProtocolType), seed=42, enable_dedup=False)
     processed = engine.process_observations(imported.observations)
@@ -149,7 +205,8 @@ def file_analysis(args) -> dict:
         "replay": replay.summary(),
         "frames": [
             {
-                "index": frame.index, "timestamp": frame.timestamp_utc,
+                "index": frame.index,
+                "timestamp": frame.timestamp_utc,
                 "observation_count": len(frame.observations),
                 "targets": sorted({o.uas_id for o in frame.observations}),
                 "protocols": sorted({o.protocol.value for o in frame.observations}),
@@ -162,62 +219,90 @@ def file_analysis(args) -> dict:
     }
 
 
-def comparison(args) -> dict:
-    validate_fusion_args(args)
-    result = _engine(args).run_on_trajectory(
-        args.drone, args.lat, args.lon, args.alt, args.duration, args.dt,
-        args.speed, args.heading, args.wind, args.precipitation, args.visibility,
-    )
+def comparison(args: argparse.Namespace) -> dict:
+    """Evaluate all baselines on the same simulated evidence."""
+    result = _simulate(args)
     return {"comparison": compare_algorithms(result["groups"], result["trajectory"])}
 
 
-def export_report(args) -> dict:
-    validate_fusion_args(args)
-    result = _engine(args).run_on_trajectory(
-        args.drone, args.lat, args.lon, args.alt, args.duration, args.dt,
-        args.speed, args.heading, args.wind, args.precipitation, args.visibility,
-    )
+def export_report(args: argparse.Namespace) -> dict:
+    """Write the requested report and return its location."""
+    result = _simulate(args)
     compare = compare_algorithms(result["groups"], result["trajectory"])
     anomalies = [event.to_dict() for event in result["anomalies"]]
-    metadata = {"version": "0.4.0", "drone": args.drone, "seed": args.seed, "protocols": args.protocols, "config_digest": result["stats"]["config_digest"]}
+    metadata = {
+        "version": "0.4.0",
+        "drone": args.drone,
+        "seed": args.seed,
+        "protocols": args.protocols,
+        "config_digest": result["stats"]["config_digest"],
+    }
     if args.format == "json":
-        output = export_json(args.output, result["states"], metadata, anomalies, compare)
+        output = export_json(
+            args.output, result["states"], metadata, anomalies, compare
+        )
     elif args.format == "csv":
         output = export_csv(args.output, result["states"])
     else:
-        output = export_markdown(args.output, result["states"], metadata, anomalies, compare)
+        output = export_markdown(
+            args.output, result["states"], metadata, anomalies, compare
+        )
     return {"path": output, "format": args.format, "state_count": len(result["states"])}
 
 
-def adaptation(args) -> dict:
+def adaptation(args: argparse.Namespace) -> dict:
+    """Run the seeded embedding reconstruction experiment."""
     return simulate_meta_learning_demo(args.seed)
 
 
-def selftest(_args) -> dict:
+def selftest(_args: argparse.Namespace | None) -> dict:
+    """Return structured diagnostics for the desktop client."""
     checks = []
     try:
         for key in PRESETS:
             get_preset(key).validate()
         checks.append("✓ 场景模板校验通过")
-        engine = RIDFusionEngine(PROTOCOL_OPTIONS["wifi_ble_nr"], seed=7, enable_dedup=False)
+        engine = RIDFusionEngine(
+            PROTOCOL_OPTIONS["wifi_ble_nr"], seed=7, enable_dedup=False
+        )
         single = engine.run_on_trajectory("SELFTEST", 30.57, 104.07, 100, 2)
         assert single["states"]
         checks.append("✓ 单目标融合通过")
-        multi = engine.run_multi_target([
-            {"drone_id": "A", "start_lat": 30.57, "start_lon": 104.07, "start_alt": 100},
-            {"drone_id": "B", "start_lat": 30.58, "start_lon": 104.08, "start_alt": 110},
-        ], 2)
+        multi = engine.run_multi_target(
+            [
+                {
+                    "drone_id": "A",
+                    "start_lat": 30.57,
+                    "start_lon": 104.07,
+                    "start_alt": 100,
+                },
+                {
+                    "drone_id": "B",
+                    "start_lat": 30.58,
+                    "start_lon": 104.08,
+                    "start_alt": 110,
+                },
+            ],
+            2,
+        )
         assert len({state.track_key for state in multi["states"]}) == 2
         checks.append("✓ 多目标融合通过")
-        assert "covariance_weighted" in compare_algorithms(single["groups"], single["trajectory"])
+        assert "covariance_weighted" in compare_algorithms(
+            single["groups"], single["trajectory"]
+        )
         checks.append("✓ 算法对比通过")
         checks.append("✓ Python源码运行环境通过")
     except Exception as exc:
-        return {"ok": False, "output": "\n".join(checks + [f"✗ {exc}"]), "suites": 1, "tests": len(checks) + 1}
+        return {
+            "ok": False,
+            "output": "\n".join(checks + [f"✗ {exc}"]),
+            "suites": 1,
+            "tests": len(checks) + 1,
+        }
     return {"ok": True, "output": "\n".join(checks), "suites": 1, "tests": len(checks)}
 
 
-def _add_base(parser) -> None:
+def _add_base(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--drone", default="UAS-A17F")
     parser.add_argument("--lat", type=float, default=30.5728)
     parser.add_argument("--lon", type=float, default=104.0668)
@@ -227,7 +312,7 @@ def _add_base(parser) -> None:
     parser.add_argument("--protocols", choices=PROTOCOL_OPTIONS, default="wifi_ble_nr")
 
 
-def _add_advanced(parser) -> None:
+def _add_advanced(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--dt", type=float, default=1.0)
     parser.add_argument("--speed", type=float, default=8.0)
     parser.add_argument("--heading", type=float, default=45.0)
@@ -237,26 +322,37 @@ def _add_advanced(parser) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Define the shared desktop and console command interface."""
     parser = argparse.ArgumentParser(prog="rid-fusion")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name, function in (("fusion", fusion), ("compare", comparison), ("export", export_report)):
+    for name, function in (
+        ("fusion", fusion),
+        ("compare", comparison),
+        ("export", export_report),
+    ):
         sub = commands.add_parser(name)
-        _add_base(sub); _add_advanced(sub); sub.set_defaults(func=function)
+        _add_base(sub)
+        _add_advanced(sub)
+        sub.set_defaults(func=function)
     sub = commands.add_parser("multi")
-    _add_base(sub); _add_advanced(sub)
+    _add_base(sub)
+    _add_advanced(sub)
     sub.add_argument("--count", type=int, default=3)
     sub.add_argument("--spacing-m", type=float, default=80.0)
     sub.add_argument("--altitude-step-m", type=float, default=5.0)
     sub.add_argument("--heading-step-deg", type=float, default=30.0)
     sub.set_defaults(func=multi_fusion)
     sub = commands.add_parser("import")
-    sub.add_argument("--path", required=True); sub.add_argument("--bucket", type=float, default=1.0)
+    sub.add_argument("--path", required=True)
+    sub.add_argument("--bucket", type=float, default=1.0)
     sub.set_defaults(func=file_analysis)
     sub = commands.add_parser("presets")
-    sub.add_argument("--key", choices=PRESETS); sub.add_argument("--describe", action="store_true")
+    sub.add_argument("--key", choices=PRESETS)
+    sub.add_argument("--describe", action="store_true")
     sub.set_defaults(func=presets)
     sub = commands.add_parser("adaptation")
-    sub.add_argument("--seed", type=int, default=42); sub.set_defaults(func=adaptation)
+    sub.add_argument("--seed", type=int, default=42)
+    sub.set_defaults(func=adaptation)
     commands.add_parser("selftest").set_defaults(func=selftest)
     export_parser = commands.choices["export"]
     export_parser.add_argument("--output", required=True)
@@ -265,14 +361,25 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> None:
+    """Write one JSON response and signal command errors through stderr."""
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
         sys.stderr.reconfigure(encoding="utf-8")
     try:
         args = build_parser().parse_args()
-        print(json.dumps({"ok": True, "data": args.func(args)}, ensure_ascii=False, default=str))
+        print(
+            json.dumps(
+                {"ok": True, "data": args.func(args)}, ensure_ascii=False, default=str
+            )
+        )
     except Exception as exc:
-        print(json.dumps({"ok": False, "error": type(exc).__name__, "message": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        print(
+            json.dumps(
+                {"ok": False, "error": type(exc).__name__, "message": str(exc)},
+                ensure_ascii=False,
+            ),
+            file=sys.stderr,
+        )
         raise SystemExit(1)
 
 
