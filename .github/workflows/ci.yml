@@ -13,6 +13,9 @@ jobs:
         python: ["3.9", "3.13"]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
     steps:
       - uses: actions/checkout@v6
         with:
@@ -29,3 +32,7 @@ jobs:
       - run: rid-fusion selftest
         working-directory: ${{ runner.temp }}
       - run: python scripts/benchmark.py --check
+      - name: Validate WPF layout
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: ./desktop/Run-RIDFusion.ps1 -ValidateOnly
