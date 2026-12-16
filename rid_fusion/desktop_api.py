@@ -15,7 +15,7 @@ from .training.metrics import wrap_longitude
 from .fusion import RIDFusionEngine
 from .importers import load_observation_file
 from .meta_learner import simulate_meta_learning_demo
-from .models import FusedState, ProtocolType
+from .models import FusedState, ProtocolType, FusionConfig
 from .replay import ReplaySession
 from .reporting import export_csv, export_json, export_markdown
 from .scenarios import PRESETS, get_preset, list_presets
@@ -75,6 +75,7 @@ def _state_payload(state: FusedState) -> dict:
         "uncertainty_m": state.horizontal_std_m,
         "protocol_weights": state.protocol_weights,
         "evidence_count": len(state.used_observation_ids),
+        "excluded_count": len(state.excluded_observations),
         "identity_conflict": state.identity_conflict,
     }
 
@@ -210,11 +211,12 @@ def multi_fusion(args: argparse.Namespace) -> dict:
 def file_analysis(args: argparse.Namespace) -> dict:
     """Process imported rows and build a separate replay timeline."""
     imported = load_observation_file(args.path)
-    processed = process_observations(imported.observations)
+    config = FusionConfig(enable_dedup=getattr(args, "deduplicate", False))
+    processed = process_observations(imported.observations, config)
     replay = ReplaySession(imported.observations, args.bucket)
     report = {}
     if getattr(args, "output", None):
-        source, destination = Path(args.path), Path(args.output)
+        source, destination = Path(imported.path), Path(args.output)
         if source.resolve() == destination.resolve() or (
             destination.exists() and destination.samefile(source)
         ):
@@ -222,6 +224,10 @@ def file_analysis(args: argparse.Namespace) -> dict:
         metadata = {
             "version": __version__,
             "source": source.name,
+            "sha256": imported.sha256,
+            "deduplicate": config.enable_dedup,
+            "config_digest": config.digest,
+            "issues": imported.issues,
             "accepted_rows": imported.accepted_rows,
             "rejected_rows": imported.rejected_rows,
         }
@@ -235,6 +241,7 @@ def file_analysis(args: argparse.Namespace) -> dict:
                 "index": frame.index,
                 "timestamp": frame.timestamp_utc,
                 "observation_count": len(frame.observations),
+                "last_observation_utc": frame.observations[-1].source_timestamp_utc,
                 "targets": sorted({o.uas_id for o in frame.observations}),
                 "protocols": sorted({o.protocol.value for o in frame.observations}),
             }
@@ -258,9 +265,24 @@ def export_report(args: argparse.Namespace) -> dict:
     compare = compare_algorithms(result["groups"], result["trajectory"])
     metadata = {
         "version": __version__,
-        "drone": args.drone,
-        "seed": args.seed,
-        "protocols": args.protocols,
+        **{
+            key: getattr(args, key)
+            for key in (
+                "drone",
+                "seed",
+                "protocols",
+                "lat",
+                "lon",
+                "alt",
+                "duration",
+                "dt",
+                "speed",
+                "heading",
+                "wind",
+                "precipitation",
+                "visibility",
+            )
+        },
         "config_digest": result["stats"]["config_digest"],
     }
     return _write_report(args, result, metadata, compare)
@@ -383,6 +405,11 @@ def build_parser() -> argparse.ArgumentParser:
     sub = commands.add_parser("import")
     sub.add_argument("--path", required=True)
     sub.add_argument("--bucket", type=float, default=1.0)
+    sub.add_argument(
+        "--deduplicate",
+        action="store_true",
+        help="Give repeated identical source records weight only once, preserving replay events",
+    )
     sub.set_defaults(func=file_analysis)
     sub = commands.add_parser("presets")
     sub.add_argument("--key", choices=PRESETS)

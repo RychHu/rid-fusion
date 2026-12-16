@@ -32,7 +32,7 @@ To launch the Windows client from the repository root, run
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\desktop\Run-RIDFusion.ps1
 ```
 
-Choose **融合实验** and click **运行融合**. In simulation mode the dashed line represents the reference trajectory. Imported records have no reference trajectory. Their connecting line is only a visual aid.
+Choose **融合实验** and click **运行融合**. In simulation mode the dashed line represents the reference trajectory. Imported records have no reference trajectory. Their connecting line is only a visual aid. In **数据导入与回放**, choose the file and select **导入并分析**. The slider reveals states through the selected frame. **导出所选文件的分析报告** rereads that file with the current replay exclusion setting. The separate simulation export uses the single-target parameters.
 
 ## How fusion works
 
@@ -60,7 +60,7 @@ flowchart TD
 2. [Association](rid_fusion/association.py) groups by target ID and `round(timestamp / 0.75)` by default. Adjacent bins stay separate even if the samples are close in time. Equal timestamps preserve input order. Each group uses its first observation as the spatial reference and its last timestamp as the state time.
 3. [Physical fusion](rid_fusion/classical_fusion.py) weights each available value by the reciprocal of its variance, then normalises the weights. A measurement with variance 4 m² has four times the influence of one with 16 m². A missing component contributes no weight. Local longitude differences wrap across ±180°.
 4. [Anomaly checks](rid_fusion/anomaly.py) flag conflicting locations, repeated evidence, time regressions, excessive speed and jumps. Conflicting observations remain in the estimate. Review the underlying records before trusting a flagged state.
-5. The [batch pipeline](rid_fusion/pipeline.py) returns groups, states and events. The [simulation engine](rid_fusion/fusion.py) also produces auxiliary attention embeddings. These do not set the physical weights.
+5. The [batch pipeline](rid_fusion/pipeline.py) returns groups, states and events. The [simulation engine](rid_fusion/fusion.py) also produces auxiliary attention embeddings. Each target and end timestamp gets its own sequence of source vectors. The multi-head attention uses seeded, untrained projections. These embeddings and their weather context do not set the physical weights or change simulated sensor noise.
 
 ## Reproducible comparison
 
@@ -96,7 +96,7 @@ rid-fusion export --duration 30 --format md --output reports/run.md
 rid-fusion adaptation --seed 42
 ```
 
-- **Simulation** accepts `wifi`, `wifi_ble`, `wifi_ble_nr` or `all` (adds LoRaWAN). Multi-target mode supports 1–20 targets. The spacing argument controls the radius of the starting circle.
+- **Simulation** accepts `wifi`, `wifi_ble`, `wifi_ble_nr` or `all` (adds LoRaWAN). Multi-target mode supports 1–20 targets. The spacing argument controls the radius of the starting circle. Headings increase clockwise from north. Straight tracks sample from zero up to but excluding the requested duration.
 - **Replay** uses `--bucket` in seconds to build frames from the first observation. It does not change association bins.
 - **Reports** use `--format json|csv|md`. Use `import --path ... --output ...` for recorded data and `export` for simulation. JSON retains evidence and events, CSV gives one row per state, and Markdown gives a readable summary. Use a separate output path. Existing reports at that path are replaced.
 - **Adaptation** compares a meta-trained linear projection before and after ten NR examples on up to twenty separate samples from the same simulated trajectory. It evaluates embedding reconstruction, with a separate random baseline. It provides no evidence of cross-city positioning accuracy.
@@ -108,11 +108,11 @@ Supply UTF-8 CSV with headers, JSON as an array or an object containing `observa
 
 | Field | Meaning |
 |---|---|
-| `uas_id` | Nonempty target identity |
+| `uas_id` | Target identity, 1–64 characters |
 | `protocol` | Source label such as `WIFI`, `BLE`, `NR` or `LORA` |
 | `timestamp_utc` | Numeric UTC seconds, consistent across sources |
 | `lat_deg`, `lon_deg` | Latitude in [−90, 90] and longitude in [−180, 180] degrees |
-| `alt_m`, `vx_ms`, `vy_ms`, `vz_ms` | Optional altitude in metres and velocity components in m/s |
+| `alt_m`, `vx_ms`, `vy_ms`, `vz_ms` | Optional altitude in metres [−500, 10000] and east, north, up velocity components in m/s |
 | `horizontal_variance_m2`, `vertical_variance_m2`, `velocity_variance_ms2` | Optional positive variances. Import defaults are 100 m², 225 m² and 4 (m/s)² |
 | `observation_id`, `receiver_id`, `receive_timestamp_utc` | Optional provenance and arrival time |
 
@@ -133,7 +133,9 @@ for state in result["states"]:
     print(state.track_key, state.timestamp_utc, state.protocol_weights)
 ```
 
-`horizontal_std_m` (console `uncertainty_m`) is the square root of the sum of the two horizontal variance estimates. It reflects the assumed independent noise model. It is neither measured error nor a calibrated confidence radius. Protocol contributions sum across observations from the same protocol. Duplicate observations can therefore bias the estimate. The main pipeline flags possible replays and keeps their evidence.
+`horizontal_std_m` (console `uncertainty_m`) is the square root of the sum of the two horizontal variance estimates. It reflects the assumed independent noise model. It is neither measured error nor a calibrated confidence radius. Protocol contributions sum across observations from the same protocol. Duplicate observations can therefore bias the estimate. The default file import flags possible replays and retains them. Pass `--deduplicate` to count a repeated source record once. For Python batches, set `FusionConfig(enable_dedup=True)`. The engine constructor defaults to enabling this option. Duplicate detection requires matching target, source time, protocol, receiver and nonempty record digest. Distinct source readings keep their own weights.
+
+JSON import reports include the file SHA-256, rejected rows, used IDs and `excluded_observations`. A repeated supplied ID gains a `#row-N` suffix to keep records distinguishable. CSV labels starting with a formula character get a leading apostrophe for spreadsheet display. Use JSON for exact labels.
 
 ## Development and scope
 
@@ -145,7 +147,9 @@ python -m pytest
 python scripts/benchmark.py --check
 ```
 
-[CI](.github/workflows/ci.yml) builds and installs the package, checks style, runs tests, exercises the installed command outside the checkout and verifies the chart on Linux and Windows with Python 3.9 and 3.13. Windows jobs also load the WPF layout. On Windows, run `.\scripts\validate.ps1 -Python .\.venv\Scripts\python.exe` for local validation.
+[CI](.github/workflows/ci.yml) builds and installs the package, checks style, runs tests, exercises the installed command outside the checkout and verifies the chart on Linux and Windows with Python 3.9 and 3.13. Windows jobs also exercise the WPF client with the backend, draw single and multiple tracks, and step through sample replay frames. On Windows, run `.\scripts\validate.ps1 -Python .\.venv\Scripts\python.exe` for local validation.
+
+The optional Windows build script `.\scripts\build_backend.ps1 -Python .\.venv\Scripts\python.exe` packages and tests the backend. For portable use, copy the contents of `dist/RIDFusionBackend/` into the repository’s `backend/` folder, including the runtime directory. The client prefers that executable over the Python environment.
 
 This is a batch research prototype for decoded observations. It does not capture radio traffic, authenticate aircraft, establish compliance or make enforcement decisions. Wi-Fi and BLE are RID observation sources. NR and LoRaWAN are experimental extensions. Distances use a local approximation. For long paths or polar operations, validate against a geodetic model and independent reference data.
 

@@ -193,7 +193,11 @@
                         <Border Grid.Column="2" Style="{StaticResource CardBorder}"><StackPanel><TextBlock Text="时间回放" FontSize="16" FontWeight="SemiBold"/><Slider x:Name="ReplaySlider" Minimum="0" Maximum="0" Value="0" TickFrequency="1" IsSnapToTickEnabled="True" Margin="0,20,0,8"/><TextBlock x:Name="ReplayInfo" Text="导入成功后拖动滑块查看每个时间窗的目标和协议。" Style="{StaticResource Muted}" TextWrapping="Wrap"/><Canvas x:Name="ImportCanvas" Height="270" Background="#F8FAFC" Margin="0,18,0,0"/></StackPanel></Border>
                     </Grid>
                     <Border Background="#FFF8E7" BorderBrush="#E8C56A" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,14,0,0"><TextBlock Text="导入数据只在本机处理。无效行会被记录并跳过；导入结果不等同于真实部署精度证明。" Foreground="#7A5818" TextWrapping="Wrap"/></Border>
-                    <Button x:Name="OpenSchemaGuide" Content="查看统一数据格式说明" Style="{StaticResource SecondaryButton}" Width="210" HorizontalAlignment="Left" Margin="0,12,0,0"/>
+                    <WrapPanel Margin="0,12,0,0">
+                        <Button x:Name="OpenSchemaGuide" Content="查看统一数据格式说明" Style="{StaticResource SecondaryButton}"/>
+                        <Button x:Name="ExportImport" Content="导出所选文件的分析报告" Style="{StaticResource SecondaryButton}" Margin="10,0,16,0"/>
+                        <CheckBox x:Name="ExcludeRepeats" Content="重复记录只计权一次" VerticalAlignment="Center" ToolTip="仅排除来源、时间和记录摘要相同的重复观测。保留异常事件。更改后请重新分析。"/>
+                    </WrapPanel>
                 </StackPanel></ScrollViewer>
 
                 <!-- Comparison and reports -->
@@ -205,7 +209,7 @@
                         <Border Grid.Column="1" Style="{StaticResource CardBorder}" Margin="6,0"><StackPanel><TextBlock Text="简单平均" Style="{StaticResource Muted}"/><TextBlock x:Name="CompareAverage" Text="—" FontSize="24" Foreground="#F0A04B" Margin="0,7"/><TextBlock Text="水平RMSE，越小越好" Style="{StaticResource Muted}"/></StackPanel></Border>
                         <Border Grid.Column="2" Style="{StaticResource CardBorder}" Margin="6,0,0,0"><StackPanel><TextBlock Text="协方差加权" Style="{StaticResource Muted}"/><TextBlock x:Name="CompareCov" Text="—" FontSize="24" Foreground="#58C792" Margin="0,7"/><TextBlock Text="当前稳定基线算法" Style="{StaticResource Muted}"/></StackPanel></Border>
                     </Grid>
-                    <Border Style="{StaticResource CardBorder}" Margin="0,16,0,0"><StackPanel><TextBlock Text="导出分析报告" FontSize="16" FontWeight="SemiBold"/><TextBlock Text="支持Markdown说明报告、JSON完整证据数据和CSV融合状态表。报告包含参数、融合状态、异常和算法对比。" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,6,0,12"/><StackPanel Orientation="Horizontal"><ComboBox x:Name="ReportFormat" SelectedIndex="0" Width="150" Background="#FFFFFF" Foreground="#202123"><ComboBoxItem Tag="md">Markdown报告</ComboBoxItem><ComboBoxItem Tag="json">JSON证据包</ComboBoxItem><ComboBoxItem Tag="csv">CSV状态表</ComboBoxItem></ComboBox><Button x:Name="ExportReport" Content="选择位置并导出" Style="{StaticResource PrimaryButton}" Margin="12,0,0,0"/><TextBlock x:Name="ReportStatus" Text="尚未导出" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="14,0,0,0"/></StackPanel></StackPanel></Border>
+                    <Border Style="{StaticResource CardBorder}" Margin="0,16,0,0"><StackPanel><TextBlock Text="导出单目标模拟报告" FontSize="16" FontWeight="SemiBold"/><TextBlock Text="使用融合实验页面的当前参数重新模拟。Markdown 和 JSON 包含算法对比，CSV 仅列出状态。导入的文件请在数据导入与回放页面导出。" Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,6,0,12"/><StackPanel Orientation="Horizontal"><ComboBox x:Name="ReportFormat" SelectedIndex="0" Width="150" Background="#FFFFFF" Foreground="#202123"><ComboBoxItem Tag="md">Markdown报告</ComboBoxItem><ComboBoxItem Tag="json">JSON证据包</ComboBoxItem><ComboBoxItem Tag="csv">CSV状态表</ComboBoxItem></ComboBox><Button x:Name="ExportReport" Content="选择位置并导出" Style="{StaticResource PrimaryButton}" Margin="12,0,0,0"/><TextBlock x:Name="ReportStatus" Text="尚未导出" Style="{StaticResource Muted}" VerticalAlignment="Center" Margin="14,0,0,0"/></StackPanel></StackPanel></Border>
                 </StackPanel></ScrollViewer>
 
                 <!-- Evidence -->

@@ -1,17 +1,7 @@
-"""
-Embodiment 3: Token Deduplication for Cost Savings
-===================================================
+"""Select a representative token per window and measure the change in count.
 
-Demonstrates cross-protocol token deduplication:
-  - Same drone broadcasting via 3 protocols simultaneously
-    generates redundant tokens (same drone_id, same timestamp)
-  - Deduplication merges them into a single token per time_window,
-    keeping the highest-RSSI reading as the representative
-  - This reduces downstream computation cost without losing
-    information (all source protocols are recorded)
-
-Usage:
-    python examples/embodiment3_dedup.py
+The selection retains source labels but discards individual readings.
+It is independent of replay exclusion in the physical state estimator.
 """
 
 import sys
@@ -27,7 +17,7 @@ from rid_fusion.tokenizer import deduplicate_tokens
 def main():
     print("=" * 60)
     print("EMBODIMENT 3: Cross-Protocol Token Deduplication")
-    print("3 Protocols → 1 Fused Token per Time Window")
+    print("3 Protocols → 1 Representative Token per Time Window")
     print("=" * 60)
 
     # ── Setup: 3-protocol deployment (Shenzhen) ──
@@ -89,8 +79,8 @@ def main():
     reduction = (1 - len(deduped) / max(len(all_tokens), 1)) * 100
     print("\n  Token reduction: %.1f%%" % reduction)
 
-    # ── Verify information preservation ──
-    print("\n--- Information Preservation Check ---")
+    # ── Inspect provenance ──
+    print("\n--- Source Protocols ---")
     with_sources = sum(
         1 for t in deduped if len(t.protocol_payload.get("dedup_sources", [])) >= 2
     )
@@ -123,13 +113,9 @@ def main():
                 "    sources:  %s" % example.protocol_payload.get("dedup_sources", [])
             )
 
-    print("\n--- Patent Mapping ---")
-    print("  This embodiment demonstrates:")
-    print("  1. Multi-protocol redundancy (3 protocols → 1 drone)")
-    print("  2. Cross-protocol deduplication (time_window + drone_id matching)")
-    print("  3. Reported token count reduction")
-    print("  4. No downstream model cost or accuracy measured")
-    print("  5. Results apply to this simulated protocol mix")
+    print(
+        "This experiment measures token counts only, not inference costs or accuracy."
+    )
 
 
 if __name__ == "__main__":

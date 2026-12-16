@@ -27,13 +27,23 @@ class RIDFusionEngine:
     ) -> None:
         self.protocols = protocols
         self.seed = seed
-        self.enable_dedup = enable_dedup
-        self.config = FusionConfig(d_model=d_model, seed=seed)
+        self.config = FusionConfig(
+            d_model=d_model, seed=seed, enable_dedup=enable_dedup
+        )
         self.simulator = RIDSignalSimulator(protocols, seed=seed)
         self.encoder = FusionEncoder(
             d_model=d_model, n_heads=self.config.n_heads, seed=seed
         )
         self.rng = np.random.default_rng(seed)
+
+    @property
+    def enable_dedup(self) -> bool:
+        """Whether exact replayed records are excluded from physical weighting."""
+        return self.config.enable_dedup
+
+    @enable_dedup.setter
+    def enable_dedup(self, enabled: bool) -> None:
+        self.config.enable_dedup = enabled
 
     def run_on_trajectory(
         self,
@@ -90,7 +100,7 @@ class RIDFusionEngine:
             "total_raw_tokens": len(all_tokens),
             "total_fused_tokens": len(fused_tokens),
             "protocol_distribution": protocol_distribution,
-            "dedup_enabled": False,
+            "dedup_enabled": self.enable_dedup,
             "trajectory_duration_s": duration_s,
             "trajectory_steps": len(trajectory),
             "received_observations": len(observations),

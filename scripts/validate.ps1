@@ -16,7 +16,7 @@ try {
     if ($LASTEXITCODE) { throw "Chart verification failed" }
     & $Python -m rid_fusion.desktop_api selftest
     if ($LASTEXITCODE) { throw "Backend self-test failed" }
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File desktop/Run-RIDFusion.ps1 -ValidateOnly
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File desktop/Run-RIDFusion.ps1 -SelfTest
     if ($LASTEXITCODE) { throw "Desktop validation failed" }
 }
 finally {

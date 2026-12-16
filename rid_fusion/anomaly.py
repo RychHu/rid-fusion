@@ -45,12 +45,8 @@ def detect_anomalies(
     seen_keys: set[tuple] = set()
     for observation in observations:
         by_target.setdefault(observation.uas_id, []).append(observation)
-        replay_key = (
-            observation.uas_id,
-            observation.source_timestamp_utc,
-            observation.source_digest,
-        )
-        if observation.source_digest and replay_key in seen_keys:
+        replay_key = observation.replay_key
+        if replay_key is not None and replay_key in seen_keys:
             events.append(
                 AnomalyEvent(
                     "POSSIBLE_REPLAY",
@@ -61,7 +57,8 @@ def detect_anomalies(
                     [observation.observation_id],
                 )
             )
-        seen_keys.add(replay_key)
+        if replay_key is not None:
+            seen_keys.add(replay_key)
         components = [
             v
             for v in (observation.vx_ms, observation.vy_ms, observation.vz_ms)

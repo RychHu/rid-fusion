@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import csv
+import io
 import hashlib
 import json
 import math
@@ -31,6 +32,7 @@ class ImportResult:
     observations: list[RIDObservation] = field(default_factory=list)
     issues: list[dict] = field(default_factory=list)
     total_rows: int = 0
+    sha256: str = ""
 
     @property
     def accepted_rows(self) -> int:
@@ -43,6 +45,7 @@ class ImportResult:
     def summary(self) -> dict:
         return {
             "path": self.path,
+            "sha256": self.sha256,
             "total_rows": self.total_rows,
             "accepted_rows": self.accepted_rows,
             "rejected_rows": self.rejected_rows,
@@ -70,6 +73,8 @@ def _counts(values) -> dict:
 def _optional_float(value: object) -> float | None:
     if value is None or str(value).strip().lower() in {"", "none", "null", "nan"}:
         return None
+    if isinstance(value, bool):
+        raise ValueError("numeric fields cannot be booleans")
     number = float(value)
     if not math.isfinite(number):
         raise ValueError("numeric fields must be finite")
@@ -86,9 +91,12 @@ def _first(row: dict, *names):
 def _row_to_observation(
     row: dict, row_number: int, source_digest: str
 ) -> RIDObservation:
-    uas_id = str(_first(row, "uas_id", "drone_id", "target_id") or "").strip()
-    if not uas_id:
-        raise ValueError("missing uas_id/drone_id")
+    identity = _first(row, "uas_id", "drone_id", "target_id")
+    if isinstance(identity, (dict, list, bool)):
+        raise ValueError("invalid target ID")
+    uas_id = str(identity).strip() if identity is not None else ""
+    if not uas_id or len(uas_id) > 64:
+        raise ValueError("uas_id/drone_id must contain 1-64 characters")
     protocol_text = (
         str(_first(row, "protocol", "protocol_type", "source") or "").strip().upper()
     )
@@ -130,10 +138,19 @@ def _row_to_observation(
         rssi_dbm=_optional_float(_first(row, "rssi_dbm", "rssi")),
         snr_db=_optional_float(_first(row, "snr_db", "snr")),
     )
+    if optional["alt_m"] is not None and not -500 <= optional["alt_m"] <= 10000:
+        raise ValueError("alt_m outside [-500, 10000]")
+    record_id = _first(row, "observation_id")
+    if record_id is None:
+        record_id = f"row-{row_number}-{digest[:12]}"
+    if (
+        not isinstance(record_id, (str, int))
+        or isinstance(record_id, bool)
+        or not 1 <= len(str(record_id).strip()) <= 128
+    ):
+        raise ValueError("invalid observation_id")
     return RIDObservation(
-        observation_id=str(
-            _first(row, "observation_id") or f"row-{row_number}-{digest[:12]}"
-        ),
+        observation_id=str(record_id).strip(),
         uas_id=uas_id,
         protocol=PROTOCOL_ALIASES[protocol_text],
         transport_type=str(_first(row, "transport_type") or protocol_text),
@@ -152,14 +169,12 @@ def _row_to_observation(
     )
 
 
-def _read_rows(path: Path) -> list[object]:
-    suffix = path.suffix.lower()
+def _read_rows(suffix: str, text: str) -> list[object]:
     if suffix == ".csv":
-        with path.open("r", encoding="utf-8-sig", newline="") as stream:
-            return list(csv.DictReader(stream))
+        return list(csv.DictReader(io.StringIO(text, newline="")))
     if suffix == ".jsonl":
         rows = []
-        for line in path.read_text(encoding="utf-8-sig").splitlines():
+        for line in text.splitlines():
             if not line.strip():
                 continue
             try:
@@ -168,7 +183,7 @@ def _read_rows(path: Path) -> list[object]:
                 rows.append(ValueError(f"invalid JSON: {exc.msg}"))
         return rows
     if suffix == ".json":
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        data = json.loads(text)
         if isinstance(data, dict):
             data = data.get("observations", data.get("rows"))
         if not isinstance(data, list):
@@ -182,16 +197,29 @@ def load_observation_file(path: str | Path) -> ImportResult:
     source = Path(path).expanduser().resolve()
     if not source.is_file():
         raise FileNotFoundError(source)
-    rows = _read_rows(source)
-    file_digest = hashlib.sha256(source.read_bytes()).hexdigest()
-    result = ImportResult(str(source), total_rows=len(rows))
+    content = source.read_bytes()
+    file_digest = hashlib.sha256(content).hexdigest()
+    rows = _read_rows(source.suffix.lower(), content.decode("utf-8-sig"))
+    result = ImportResult(str(source), total_rows=len(rows), sha256=file_digest)
+    seen_ids: set[str] = set()
     for number, row in enumerate(rows, start=1):
         try:
             if isinstance(row, ValueError):
                 raise row
             if not isinstance(row, dict):
                 raise ValueError("row is not an object")
-            result.observations.append(_row_to_observation(row, number, file_digest))
+            if None in row:
+                raise ValueError("extra CSV fields")
+            observation = _row_to_observation(row, number, file_digest)
+            if observation.observation_id in seen_ids:
+                # Keep repeated evidence addressable without hiding replay events.
+                original = observation.observation_id
+                observation.metadata["source_observation_id"] = original
+                observation.observation_id = f"{original}#row-{number}"
+                while observation.observation_id in seen_ids:
+                    observation.observation_id += "#"
+            seen_ids.add(observation.observation_id)
+            result.observations.append(observation)
         except (ValueError, TypeError, OverflowError) as exc:
             result.issues.append({"row": number, "message": str(exc)})
     return result

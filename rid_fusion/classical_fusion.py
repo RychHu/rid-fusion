@@ -26,10 +26,11 @@ def fuse_group_covariance_weighted(
 ) -> FusedState:
     """Weight each available component by inverse variance, retaining evidence IDs."""
     config = config or FusionConfig()
+    observations, excluded = group.fusion_inputs(config)
 
     def position_values(name: str) -> list[tuple[float, float, RIDObservation]]:
         result = []
-        for observation in group.observations:
+        for observation in observations:
             value = getattr(observation, name)
             if value is not None:
                 variance = (
@@ -40,7 +41,7 @@ def fuse_group_covariance_weighted(
 
     def velocity_values(name: str) -> list[tuple[float, float, RIDObservation]]:
         result = []
-        for observation in group.observations:
+        for observation in observations:
             value = getattr(observation, name)
             if value is not None:
                 variance = observation.velocity_variance_ms2 or 4.0
@@ -66,7 +67,7 @@ def fuse_group_covariance_weighted(
         lon = wrap_longitude(lon)
     altitude_values = [
         (o.alt_m, max(o.vertical_variance_m2 or 225.0, config.min_variance), o)
-        for o in group.observations
+        for o in observations
         if o.alt_m is not None
     ]
     alt, alt_var, _ = _weighted(altitude_values)
@@ -84,6 +85,7 @@ def fuse_group_covariance_weighted(
         )
     return FusedState(
         track_key=group.track_key,
+        excluded_observations=excluded,
         timestamp_utc=group.window_end_utc,
         lat_deg=lat,
         lon_deg=lon,
@@ -93,9 +95,9 @@ def fuse_group_covariance_weighted(
         vz_ms=vz,
         covariance_diag=[lat_var, lon_var, alt_var, vx_var, vy_var, vz_var],
         protocol_weights=dict(protocol_weights),
-        used_observation_ids=[o.observation_id for o in group.observations],
+        used_observation_ids=[o.observation_id for o in observations],
         source_protocols=sorted(
-            {o.protocol for o in group.observations}, key=lambda p: p.value
+            {o.protocol for o in observations}, key=lambda p: p.value
         ),
         identity_conflict=group.identity_conflict,
         config_digest=config.digest,

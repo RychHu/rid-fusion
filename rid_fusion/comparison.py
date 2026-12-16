@@ -13,10 +13,11 @@ def fuse_group_simple_average(
 ) -> FusedState:
     """Average each component over observations that supply it."""
     config = config or FusionConfig()
+    observations, excluded = group.fusion_inputs(config)
 
     def average(name: str) -> float | None:
         values = [
-            getattr(o, name) for o in group.observations if getattr(o, name) is not None
+            getattr(o, name) for o in observations if getattr(o, name) is not None
         ]
         if name == "lon_deg" and values and max(values) - min(values) > 180:
             origin = values[0]
@@ -27,6 +28,7 @@ def fuse_group_simple_average(
 
     return FusedState(
         track_key=group.track_key,
+        excluded_observations=excluded,
         timestamp_utc=group.window_end_utc,
         lat_deg=average("lat_deg"),
         lon_deg=average("lon_deg"),
@@ -34,9 +36,9 @@ def fuse_group_simple_average(
         vx_ms=average("vx_ms"),
         vy_ms=average("vy_ms"),
         vz_ms=average("vz_ms"),
-        used_observation_ids=[o.observation_id for o in group.observations],
+        used_observation_ids=[o.observation_id for o in observations],
         source_protocols=sorted(
-            {o.protocol for o in group.observations}, key=lambda p: p.value
+            {o.protocol for o in observations}, key=lambda p: p.value
         ),
         identity_conflict=group.identity_conflict,
         algorithm_version="simple-average/v1",
@@ -49,14 +51,16 @@ def fuse_group_best_source(
 ) -> FusedState:
     """Choose the lowest reported horizontal variance, breaking ties by order."""
     config = config or FusionConfig()
+    observations, excluded = group.fusion_inputs(config)
     observation = min(
-        group.observations,
+        observations,
         key=lambda o: o.horizontal_variance_m2
         if o.horizontal_variance_m2 is not None
         else float("inf"),
     )
     return FusedState(
         track_key=group.track_key,
+        excluded_observations=excluded,
         timestamp_utc=group.window_end_utc,
         lat_deg=observation.lat_deg,
         lon_deg=observation.lon_deg,

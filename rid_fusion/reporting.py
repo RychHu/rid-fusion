@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 import csv
+from html import escape
 import json
 from pathlib import Path
 from .models import FusedState
@@ -32,12 +33,28 @@ def export_json(
                 "anomalies": anomalies or [],
                 "comparison": comparison,
             },
+            allow_nan=False,
             ensure_ascii=False,
             indent=2,
         ),
         encoding="utf-8",
     )
     return path
+
+
+def _csv_label(label: str) -> str:
+    """Treat an untrusted target ID as text when opening CSV in spreadsheets."""
+    return "'" + label if label.lstrip().startswith(("=", "+", "-", "@")) else label
+
+
+def _markdown_text(value: object) -> str:
+    """Keep imported values in a single table cell or list entry."""
+    return (
+        escape(" ".join(str(value).splitlines()))
+        .replace("|", "&#124;")
+        .replace("[", "&#91;")
+        .replace("]", "&#93;")
+    )
 
 
 def export_csv(path: str | Path, states: list[FusedState]) -> str:
@@ -54,6 +71,7 @@ def export_csv(path: str | Path, states: list[FusedState]) -> str:
         "horizontal_std_m",
         "source_protocols",
         "evidence_count",
+        "excluded_count",
         "identity_conflict",
     ]
     with open(path, "w", newline="", encoding="utf-8-sig") as stream:
@@ -62,7 +80,7 @@ def export_csv(path: str | Path, states: list[FusedState]) -> str:
         for state in states:
             writer.writerow(
                 {
-                    "track_key": state.track_key,
+                    "track_key": _csv_label(state.track_key),
                     "timestamp_utc": state.timestamp_utc,
                     "lat_deg": state.lat_deg,
                     "lon_deg": state.lon_deg,
@@ -75,6 +93,7 @@ def export_csv(path: str | Path, states: list[FusedState]) -> str:
                         p.value for p in state.source_protocols
                     ),
                     "evidence_count": len(state.used_observation_ids),
+                    "excluded_count": len(state.excluded_observations),
                     "identity_conflict": state.identity_conflict,
                 }
             )
@@ -89,17 +108,27 @@ def export_markdown(
     comparison: dict | None = None,
 ) -> str:
     lines = ["# RID Fusion 分析报告", "", "## 实验信息", ""]
-    lines.extend(f"- {key}: {value}" for key, value in metadata.items())
+    lines.extend(
+        f"- {key} = {_markdown_text(value)}"
+        for key, value in metadata.items()
+        if key != "issues"
+    )
+    if metadata.get("issues"):
+        lines.extend(["", "## 无效记录", ""])
+        lines.extend(
+            f"- 第 {issue['row']} 条，{_markdown_text(issue['message'])}"
+            for issue in metadata["issues"]
+        )
     lines += [
         "",
         "## 融合状态",
         "",
-        "|目标|时间|纬度|经度|高度(m)|水平不确定度(m)|证据数|",
-        "|---|---:|---:|---:|---:|---:|---:|",
+        "|目标|时间|纬度|经度|高度(m)|水平不确定度(m)|证据数|排除数|",
+        "|---|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for state in states:
         lines.append(
-            f"|{state.track_key}|{state.timestamp_utc:.3f}|{state.lat_deg}|{state.lon_deg}|{state.alt_m}|{state.horizontal_std_m}|{len(state.used_observation_ids)}|"
+            f"|{_markdown_text(state.track_key)}|{state.timestamp_utc:.3f}|{state.lat_deg}|{state.lon_deg}|{state.alt_m}|{state.horizontal_std_m}|{len(state.used_observation_ids)}|{len(state.excluded_observations)}|"
         )
     lines += ["", "## 异常", ""]
     lines.extend(

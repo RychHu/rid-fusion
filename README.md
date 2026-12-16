@@ -41,7 +41,7 @@ flowchart TD
     C --> R
 ```
 
-导入记录和模拟观测共用 [批量处理流程（batch pipeline）](rid_fusion/pipeline.py)。默认按目标和 `round(timestamp / 0.75)` 分组，以组内第一条观测为位置参考。冲突记录保留在计算中，需要结合原始证据复核。辅助注意力表征（attention embedding）不参与物理状态加权。
+导入记录和模拟观测共用 [批量处理流程（batch pipeline）](rid_fusion/pipeline.py)。默认按目标和 `round(timestamp / 0.75)` 分组，以组内第一条观测为位置参考。冲突记录保留在计算中，需要结合原始证据复核。多头注意力（multi-head attention）按目标和末次观测时间分别计算，采用固定种子初始化，尚未训练。天气参数用于辅助表征（auxiliary embedding），不影响物理状态的权重或模拟噪声。
 
 ## 模拟结果（Simulation results）
 
@@ -89,7 +89,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\desktop\Run-RIDFusion.
 
 也可以双击根目录的 `启动_RID_Fusion.vbs`。
 
-第一次使用建议打开“融合实验”，保留默认参数并点击“运行融合”。
+第一次使用建议打开“融合实验”，保留默认参数并点击“运行融合”。航向角（heading）从正北开始顺时针计量，速度分量（velocity components）依次为东、北、上。
+
+在“数据导入与回放”中，选择文件并点击“导入并分析”。滑块显示截至所选帧（frame）的轨迹。“导出所选文件的分析报告”会按当前选项重新读取文件。单目标模拟报告使用“融合实验”页的参数。
 
 ## 命令行
 
@@ -135,6 +137,8 @@ python -m rid_fusion.desktop_api selftest
 
 导入时，`--bucket` 只控制回放帧（replay frame）的宽度。逐行 JSON（JSON Lines）有坏行时，其余有效记录仍参与计算，错误列在 `data.import.issues`。导入报告没有参考真值（ground truth），不提供精度排名。
 
+默认保留所有有效记录。勾选“重复记录只计权一次”或在导入命令中添加 `--deduplicate` 可启用去重（deduplication）。仅当目标、来源时间、协议、接收机和非空记录摘要（record digest）均一致时才排除后续重复项，原始事件仍可核对。JSON 报告记录文件摘要（SHA-256）、无效行、参与计算和被排除的观测编号。重复编号会追加 `#row-N` 以区分。
+
 ## 输出解释
 
 - `received_observations`：接收到的有效观测数；
@@ -171,7 +175,7 @@ rid-fusion/
 
 ## 验证与构建
 
-[持续集成（Continuous Integration, CI）](.github/workflows/ci.yml) 在 Linux 和 Windows 上使用 Python 3.9 与 3.13，检查代码格式、自动测试、安装后自检和结果图。Windows 还会加载桌面布局（WPF XAML）。
+[持续集成（Continuous Integration, CI）](.github/workflows/ci.yml) 在 Linux 和 Windows 上使用 Python 3.9 与 3.13，检查代码格式、自动测试、安装后自检和结果图。Windows 还会调用后端（backend），验证桌面端（WPF）的单目标、多目标绘图及示例文件回放。
 
 ```powershell
 # 完整验证

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal
 import math
 from .models import RIDObservation
 
@@ -15,22 +16,25 @@ class ReplayFrame:
 
 
 class ReplaySession:
+    """Group observations by elapsed decimal seconds, keeping sparse frame indices."""
+
     def __init__(self, observations: list[RIDObservation], bucket_s: float = 1.0):
         if not math.isfinite(bucket_s) or bucket_s <= 0:
             raise ValueError("bucket_s must be positive")
-        self.observations = sorted(
-            observations, key=lambda o: (o.source_timestamp_utc, o.observation_id)
-        )
+        self.observations = sorted(observations, key=lambda o: o.source_timestamp_utc)
         self.bucket_s = bucket_s
         self.frames: list[ReplayFrame] = []
         if self.observations:
-            start = self.observations[0].source_timestamp_utc
+            start = Decimal(str(self.observations[0].source_timestamp_utc))
+            width = Decimal(str(bucket_s))
             buckets: dict[int, list[RIDObservation]] = {}
             for observation in self.observations:
-                index = int((observation.source_timestamp_utc - start) // bucket_s)
+                index = int(
+                    (Decimal(str(observation.source_timestamp_utc)) - start) // width
+                )
                 buckets.setdefault(index, []).append(observation)
             self.frames = [
-                ReplayFrame(index, start + index * bucket_s, items)
+                ReplayFrame(index, float(start + index * width), items)
                 for index, items in sorted(buckets.items())
             ]
 
