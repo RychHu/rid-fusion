@@ -12,10 +12,11 @@ Steps:
 """
 
 from __future__ import annotations
+from dataclasses import replace
 import logging
+from .training.metrics import horizontal_error_m, wrap_longitude
 import math
 import numpy as np
-from typing import Optional
 from rid_fusion.models import SpatioTemporalToken, ProtocolType
 
 logger = logging.getLogger(__name__)
@@ -44,7 +45,7 @@ class SpatialEncoder:
         for i in range(0, self.dim, 6):
             freq = 10000 ** (i / self.dim)
             if i + 5 < self.dim:
-                vec[i]     = math.sin(lat_deg * freq)
+                vec[i] = math.sin(lat_deg * freq)
                 vec[i + 1] = math.cos(lat_deg * freq)
                 vec[i + 2] = math.sin(lon_deg * freq)
                 vec[i + 3] = math.cos(lon_deg * freq)
@@ -83,7 +84,9 @@ class SignalEncoder:
     def __init__(self, dim: int = 8):
         self.dim = dim
 
-    def encode(self, rssi_dbm: float, snr_db: float, protocol: ProtocolType) -> np.ndarray:
+    def encode(
+        self, rssi_dbm: float, snr_db: float, protocol: ProtocolType
+    ) -> np.ndarray:
         # Normalise RSSI: typical range [-120, -20] dBm
         rssi_norm = max(0.0, min(1.0, (rssi_dbm + 120) / 100.0))
 
@@ -103,11 +106,11 @@ class ProtocolEncoder:
     """One-hot → learned embedding lookup for protocol type."""
 
     PROTOCOL_EMBEDDINGS = {
-        ProtocolType.WIFI_BEACON:  np.array([1.0, 0.0, 0.0, 0.0]),
-        ProtocolType.BLE_ADVB:     np.array([0.0, 1.0, 0.0, 0.0]),
+        ProtocolType.WIFI_BEACON: np.array([1.0, 0.0, 0.0, 0.0]),
+        ProtocolType.BLE_ADVB: np.array([0.0, 1.0, 0.0, 0.0]),
         ProtocolType.NR_BROADCAST: np.array([0.0, 0.0, 1.0, 0.0]),
-        ProtocolType.LORAWAN:      np.array([0.0, 0.0, 0.0, 1.0]),
-        ProtocolType.ADS_B:        np.array([0.5, 0.5, 0.5, 0.5]),
+        ProtocolType.LORAWAN: np.array([0.0, 0.0, 0.0, 1.0]),
+        ProtocolType.ADS_B: np.array([0.5, 0.5, 0.5, 0.5]),
     }
 
     @classmethod
@@ -158,11 +161,11 @@ class Tokenizer:
         hidden_dim: int = 128,
         seed: int = 42,
     ):
-        self.spatial_enc  = SpatialEncoder(spatial_dim)
+        self.spatial_enc = SpatialEncoder(spatial_dim)
         self.temporal_enc = TemporalEncoder(temporal_dim)
-        self.signal_enc   = SignalEncoder(signal_dim)
-        self.context_enc  = ContextEncoder(context_dim)
-        self.hidden_dim   = hidden_dim
+        self.signal_enc = SignalEncoder(signal_dim)
+        self.context_enc = ContextEncoder(context_dim)
+        self.hidden_dim = hidden_dim
 
         # Projection matrix — Xavier/Glorot initialisation (deterministic via seed)
         input_dim = spatial_dim + temporal_dim + signal_dim + protocol_dim + context_dim
@@ -178,18 +181,20 @@ class Tokenizer:
         """Convert a single token to an embedding vector."""
 
         # 1. Encode each modality
-        spatial_vec  = self.spatial_enc.encode(token.lat_deg, token.lon_deg, token.alt_m)
+        spatial_vec = self.spatial_enc.encode(token.lat_deg, token.lon_deg, token.alt_m)
         temporal_vec = self.temporal_enc.encode(token.timestamp_utc, t0)
-        signal_vec   = self.signal_enc.encode(token.rssi_dbm, token.snr_db, token.protocol)
+        signal_vec = self.signal_enc.encode(
+            token.rssi_dbm, token.snr_db, token.protocol
+        )
         protocol_vec = ProtocolEncoder.encode(token.protocol)
-        context_vec  = self.context_enc.encode(
+        context_vec = self.context_enc.encode(
             token.wind_speed_ms, token.precipitation_mmh, token.visibility_m
         )
 
         # 2. Concatenate
-        concat = np.concatenate([
-            spatial_vec, temporal_vec, signal_vec, protocol_vec, context_vec
-        ])
+        concat = np.concatenate(
+            [spatial_vec, temporal_vec, signal_vec, protocol_vec, context_vec]
+        )
 
         # 3. Project to hidden dimension
         embedding = concat @ self.W_proj
@@ -229,24 +234,18 @@ def deduplicate_tokens(
       - Keep the token with the highest RSSI among consistent reporters
         as the representative.
 
-    This step saves computation in the fusion encoder without losing
-    information, and guards against faulty sensors that report RSSI
-    loudly but positions incorrectly.
+    This standalone, lossy token selection experiment is separate from the
+    physical estimator's optional exclusion of exact replays.
     """
-    if not tokens:
-        return []
-
-    # Approximate metres-per-degree constants
-    _lat_m_per_deg = 111320.0
-
-    # Pre-compute longitude scaling per token (depends on latitude)
-    def _lon_m_per_deg(lat: float) -> float:
-        return 111320.0 * max(math.cos(math.radians(lat)), 1e-3)
+    if not math.isfinite(time_window_s) or time_window_s <= 0:
+        raise ValueError("time_window_s must be finite and positive")
+    if not math.isfinite(max_position_diff_m) or max_position_diff_m < 0:
+        raise ValueError("max_position_diff_m must be finite and nonnegative")
 
     # Group by (drone_id, time_bucket)
     groups: dict[tuple[str, int], list[SpatioTemporalToken]] = {}
     for t in tokens:
-        bucket = int(t.timestamp_utc / time_window_s)
+        bucket = math.floor(t.timestamp_utc / time_window_s)
         key = (t.drone_id, bucket)
         groups.setdefault(key, []).append(t)
 
@@ -256,36 +255,40 @@ def deduplicate_tokens(
             merged.append(group[0])
             continue
 
-        # ── Position consistency check ──
-        # Compute median lat/lon as reference point
-        lats = np.array([t.lat_deg for t in group])
-        lons = np.array([t.lon_deg for t in group])
-        med_lat = np.median(lats)
-        med_lon = np.median(lons)
-        lon_scale = _lon_m_per_deg(med_lat)
-
-        consistent: list[SpatioTemporalToken] = []
-        for t in group:
-            dlat_m = abs(t.lat_deg - med_lat) * _lat_m_per_deg
-            dlon_m = abs(t.lon_deg - med_lon) * lon_scale
-            dist_m = math.sqrt(dlat_m * dlat_m + dlon_m * dlon_m)
-            if dist_m <= max_position_diff_m:
-                consistent.append(t)
-            # else: token is an outlier — silently excluded
-
-        # Fallback: if all are outliers, keep all (system may be in GPS-denied zone)
+        # Unwrap about a local reference before taking the median.
+        origin = group[0].lon_deg
+        med_lat = float(np.median([t.lat_deg for t in group]))
+        med_lon = wrap_longitude(
+            origin
+            + float(np.median([wrap_longitude(t.lon_deg - origin) for t in group]))
+        )
+        consistent = []
+        outliers = []
+        for token in group:
+            distance = horizontal_error_m(
+                token.lat_deg, token.lon_deg, med_lat, med_lon
+            )
+            if distance <= max_position_diff_m:
+                consistent.append(token)
+            else:
+                outliers.append(token.protocol.value)
+        # If no reading passes the gate, flag the entire group and fall back
+        # to the strongest signal, retaining the original tokens unchanged.
+        best = max(consistent or group, key=lambda t: t.rssi_dbm)
+        payload = dict(
+            best.protocol_payload,
+            dedup_sources=[t.protocol.value for t in group],
+            dedup_outliers=outliers,
+        )
         if not consistent:
-            consistent = group
-
-        # Keep the token with highest RSSI as the representative
-        best = max(consistent, key=lambda x: x.rssi_dbm)
-        # Record all source protocols (including outliers for transparency)
-        best.protocol_payload["dedup_sources"] = [t.protocol.value for t in group]
-        outliers = [t.protocol.value for t in group if t not in consistent]
-        best.protocol_payload["dedup_outliers"] = outliers
+            payload["dedup_fallback"] = True
         if outliers:
-            logger.debug("Dedup outliers excluded: drone=%s bucket=%d outliers=%s",
-                         best.drone_id, key[1], outliers)
-        merged.append(best)
+            logger.debug(
+                "Dedup outliers flagged: drone=%s bucket=%d outliers=%s",
+                best.drone_id,
+                key[1],
+                outliers,
+            )
+        merged.append(replace(best, protocol_payload=payload))
 
     return merged

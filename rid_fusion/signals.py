@@ -16,6 +16,7 @@ import logging
 import math
 import numpy as np
 from typing import Optional
+from .training.metrics import wrap_longitude
 from rid_fusion.models import SpatioTemporalToken, ProtocolType
 
 logger = logging.getLogger(__name__)
@@ -28,7 +29,7 @@ logger = logging.getLogger(__name__)
 PROTOCOL_PROFILES = {
     ProtocolType.WIFI_BEACON: {
         "range_m": 1000,
-        "pos_error_std_m": 3.0,          # GPS-level accuracy
+        "pos_error_std_m": 3.0,  # GPS-level accuracy
         "alt_error_std_m": 5.0,
         "vel_error_std_ms": 0.3,
         "rssi_range_dbm": (-70, -30),
@@ -41,20 +42,20 @@ PROTOCOL_PROFILES = {
     },
     ProtocolType.BLE_ADVB: {
         "range_m": 300,
-        "pos_error_std_m": 5.0,          # BLE positioning less accurate
+        "pos_error_std_m": 5.0,  # BLE positioning less accurate
         "alt_error_std_m": 8.0,
         "vel_error_std_ms": 0.5,
         "rssi_range_dbm": (-85, -45),
         "snr_range_db": (5, 20),
-        "detection_prob": 0.85,          # BLE more likely to miss
+        "detection_prob": 0.85,  # BLE more likely to miss
         "has_drone_id": True,
         "has_altitude": True,
-        "has_velocity": False,           # BLE ADVB typically no velocity
+        "has_velocity": False,  # BLE ADVB typically no velocity
         "fields_available": ["drone_id", "lat", "lon", "alt", "rssi"],
     },
     ProtocolType.NR_BROADCAST: {
         "range_m": 3000,
-        "pos_error_std_m": 2.0,          # 5G positioning very accurate
+        "pos_error_std_m": 2.0,  # 5G positioning very accurate
         "alt_error_std_m": 3.0,
         "vel_error_std_ms": 0.2,
         "rssi_range_dbm": (-90, -50),
@@ -63,11 +64,21 @@ PROTOCOL_PROFILES = {
         "has_drone_id": True,
         "has_altitude": True,
         "has_velocity": True,
-        "fields_available": ["drone_id", "lat", "lon", "alt", "vx", "vy", "vz", "rssi", "snr"],
+        "fields_available": [
+            "drone_id",
+            "lat",
+            "lon",
+            "alt",
+            "vx",
+            "vy",
+            "vz",
+            "rssi",
+            "snr",
+        ],
     },
     ProtocolType.LORAWAN: {
         "range_m": 5000,
-        "pos_error_std_m": 20.0,         # LoRaWAN TDOA coarse
+        "pos_error_std_m": 20.0,  # LoRaWAN TDOA coarse
         "alt_error_std_m": 25.0,
         "vel_error_std_ms": 1.0,
         "rssi_range_dbm": (-120, -80),
@@ -84,6 +95,7 @@ PROTOCOL_PROFILES = {
 # ═══════════════════════════════════════════════════════════
 # Signal generator
 # ═══════════════════════════════════════════════════════════
+
 
 class RIDSignalSimulator:
     """
@@ -129,8 +141,12 @@ class RIDSignalSimulator:
 
             # Detection check
             if self.rng.random() > profile["detection_prob"]:
-                logger.debug("Missed detection: drone=%s protocol=%s ts=%.1f",
-                             drone_id, proto.value, timestamp_utc)
+                logger.debug(
+                    "Missed detection: drone=%s protocol=%s ts=%.1f",
+                    drone_id,
+                    proto.value,
+                    timestamp_utc,
+                )
                 continue  # missed detection
 
             token = SpatioTemporalToken(
@@ -147,10 +163,14 @@ class RIDSignalSimulator:
             lon_m_per_deg = 111320.0 * max(cos_lat, 1e-3)
 
             if "lat" in profile["fields_available"]:
-                token.lat_deg = lat_deg + self.rng.normal(0, profile["pos_error_std_m"] / 111320)
+                token.lat_deg = lat_deg + self.rng.normal(
+                    0, profile["pos_error_std_m"] / 111320
+                )
                 token.lat_error_m = profile["pos_error_std_m"]
             if "lon" in profile["fields_available"]:
-                token.lon_deg = lon_deg + self.rng.normal(0, profile["pos_error_std_m"] / lon_m_per_deg)
+                token.lon_deg = lon_deg + self.rng.normal(
+                    0, profile["pos_error_std_m"] / lon_m_per_deg
+                )
                 token.lon_error_m = profile["pos_error_std_m"]
             if "alt" in profile["fields_available"]:
                 token.alt_m = alt_m + self.rng.normal(0, profile["alt_error_std_m"])
@@ -162,7 +182,9 @@ class RIDSignalSimulator:
             if "vz" in profile["fields_available"]:
                 token.vz_ms = vz_ms + self.rng.normal(0, profile["vel_error_std_ms"])
 
-            # RSSI drops with range (simplified path-loss)
+            token.lat_deg = max(-90.0, min(90.0, token.lat_deg))
+            token.lon_deg = wrap_longitude(token.lon_deg)
+            # Sample signal quality from the protocol profile.
             rssi_base = self.rng.uniform(*profile["rssi_range_dbm"])
             token.rssi_dbm = rssi_base
             token.snr_db = self.rng.uniform(*profile["snr_range_db"])
@@ -208,40 +230,63 @@ def generate_drone_trajectory(
     rng: Optional[np.random.Generator] = None,
 ) -> list[dict]:
     """
-    Generate a straight-line trajectory with optional random perturbations.
+    Sample [0, duration_s) with a heading measured clockwise from north.
+    The local x axis points east and the y axis north. Distances use the
+    starting latitude as a local scale factor.
     Returns a list of dicts with lat, lon, alt, vx, vy, vz at each timestep.
     """
     if rng is None:
         rng = np.random.default_rng(42)
 
+    if (
+        not math.isfinite(duration_s)
+        or duration_s <= 0
+        or not math.isfinite(dt_s)
+        or dt_s <= 0
+    ):
+        raise ValueError("duration_s and dt_s must be finite and positive")
+    if not -90 <= start_lat <= 90 or not -180 <= start_lon <= 180:
+        raise ValueError("invalid starting latitude or longitude")
+    if (
+        not all(math.isfinite(v) for v in (speed_ms, heading_deg, start_alt))
+        or speed_ms < 0
+    ):
+        raise ValueError("invalid speed, heading or altitude")
     heading_rad = math.radians(heading_deg)
     vx = speed_ms * math.sin(heading_rad)
     vy = speed_ms * math.cos(heading_rad)
 
-    steps = int(duration_s / dt_s)
+    steps = math.ceil(duration_s / dt_s)
+    lon_m_per_deg = 111320.0 * max(math.cos(math.radians(start_lat)), 1e-3)
     points = []
 
     for i in range(steps):
         t = i * dt_s
-        # Longitude degree length varies with latitude: cos(lat) correction
-        cos_lat = math.cos(math.radians(start_lat))
-        lon_m_per_deg = 111320.0 * max(cos_lat, 1e-3)
+        if t >= duration_s:
+            break
+        latitude = start_lat + vy * t / 111320
+        if not -90 <= latitude <= 90:
+            raise ValueError("local trajectory crosses a pole")
 
         # Random perturbation
         delta_lat = rng.normal(0, 0.5) / 111320  # ~0.5 m jitter
         delta_lon = rng.normal(0, 0.5) / lon_m_per_deg
         delta_alt = rng.normal(0, 1.0)
 
-        points.append({
-            "drone_id": drone_id,
-            "timestamp_utc": t,
-            "lat_deg": start_lat + vx * t / 111320 + delta_lat,
-            "lon_deg": start_lon + vy * t / lon_m_per_deg + delta_lon,
-            "alt_m": start_alt + delta_alt,
-            "vx_ms": vx + rng.normal(0, 0.1),
-            "vy_ms": vy + rng.normal(0, 0.1),
-            "vz_ms": rng.normal(0, 0.05),
-        })
+        points.append(
+            {
+                "drone_id": drone_id,
+                "timestamp_utc": t,
+                "lat_deg": max(-90.0, min(90.0, latitude + delta_lat)),
+                "lon_deg": wrap_longitude(
+                    start_lon + vx * t / lon_m_per_deg + delta_lon
+                ),
+                "alt_m": start_alt + delta_alt,
+                "vx_ms": vx + rng.normal(0, 0.1),
+                "vy_ms": vy + rng.normal(0, 0.1),
+                "vz_ms": rng.normal(0, 0.05),
+            }
+        )
 
     return points
 
@@ -281,94 +326,80 @@ def generate_complex_trajectory(
     if len(waypoints) < 2:
         raise ValueError("At least 2 waypoints are required for a trajectory")
 
+    if not math.isfinite(dt_s) or dt_s <= 0:
+        raise ValueError("dt_s must be finite and positive")
+
     points: list[dict] = []
-    t_global = 0.0
+    elapsed = 0.0
 
-    for i in range(len(waypoints) - 1):
-        wp_a = waypoints[i]
-        wp_b = waypoints[i + 1]
-
-        lat_a, lon_a, alt_a = wp_a["lat"], wp_a["lon"], wp_a["alt"]
-        lat_b, lon_b, alt_b = wp_b["lat"], wp_b["lon"], wp_b["alt"]
-        speed = wp_b.get("speed_ms", wp_a.get("speed_ms", 8.0))
-
-        # Distance in metres (approximate flat-earth at mid-latitudes)
-        cos_lat = math.cos(math.radians((lat_a + lat_b) / 2))
-        dlat_m = (lat_b - lat_a) * 111320.0
-        dlon_m = (lon_b - lon_a) * 111320.0 * cos_lat
-        dalt_m = alt_b - alt_a
-        dist_m = math.sqrt(dlat_m * dlat_m + dlon_m * dlon_m + dalt_m * dalt_m)
-
-        if dist_m < 1e-3:
-            # Hover-in-place segment
-            hover_s = wp_a.get("hover_s", hover_duration_s)
-            n_steps = max(1, int(hover_s / dt_s))
-            for _ in range(n_steps):
-                points.append({
-                    "drone_id": drone_id,
-                    "timestamp_utc": t_global,
-                    "lat_deg": lat_a + rng.normal(0, 0.3) / 111320,
-                    "lon_deg": lon_a + rng.normal(0, 0.3) / (111320 * max(cos_lat, 1e-3)),
-                    "alt_m": alt_a + rng.normal(0, 0.3),
-                    "vx_ms": rng.normal(0, 0.05),
-                    "vy_ms": rng.normal(0, 0.05),
-                    "vz_ms": rng.normal(0, 0.05),
-                })
-                t_global += dt_s
-            continue
-
-        # Direction unit vector
-        u_lat = dlat_m / dist_m
-        u_lon = dlon_m / dist_m
-        u_alt = dalt_m / dist_m
-
-        # Flight duration at cruise speed
-        travel_s = dist_m / speed
-        n_steps = max(1, int(travel_s / dt_s))
-        actual_dt = travel_s / n_steps
-
-        for step in range(n_steps):
-            frac = step / max(n_steps - 1, 1)
-            cur_lat = lat_a + dlat_m * frac / 111320.0
-            cur_lon = lon_a + dlon_m * frac / (111320.0 * max(cos_lat, 1e-3))
-            cur_alt = alt_a + dalt_m * frac
-
-            # Jitter
-            cur_lat += rng.normal(0, 0.5) / 111320.0
-            cur_lon += rng.normal(0, 0.5) / (111320.0 * max(cos_lat, 1e-3))
-            cur_alt += rng.normal(0, 1.0)
-
-            vx = speed * u_lon + rng.normal(0, 0.1)
-            vy = speed * u_lat + rng.normal(0, 0.1)
-            vz = speed * u_alt + rng.normal(0, 0.05)
-
-            points.append({
+    def sample(
+        t: float,
+        lat: float,
+        lon: float,
+        alt: float,
+        vx: float = 0,
+        vy: float = 0,
+        vz: float = 0,
+    ) -> None:
+        """Add one noisy sample with velocity in east, north and up order."""
+        moving = bool(vx or vy or vz)
+        jitter = 0.5 if moving else 0.3
+        scale = 111320.0 * max(math.cos(math.radians(lat)), 1e-3)
+        points.append(
+            {
                 "drone_id": drone_id,
-                "timestamp_utc": t_global,
-                "lat_deg": cur_lat,
-                "lon_deg": cur_lon,
-                "alt_m": cur_alt,
-                "vx_ms": vx,
-                "vy_ms": vy,
-                "vz_ms": vz,
-            })
-            t_global += actual_dt
+                "timestamp_utc": t,
+                "lat_deg": max(
+                    -90.0, min(90.0, lat + rng.normal(0, jitter) / 111320.0)
+                ),
+                "lon_deg": wrap_longitude(lon + rng.normal(0, jitter) / scale),
+                "alt_m": alt + rng.normal(0, 1.0 if moving else 0.3),
+                "vx_ms": vx + rng.normal(0, 0.1 if moving else 0.05),
+                "vy_ms": vy + rng.normal(0, 0.1 if moving else 0.05),
+                "vz_ms": vz + rng.normal(0, 0.05),
+            }
+        )
 
-        # Hover at arrival waypoint
-        hover_s = wp_b.get("hover_s", 0.0) or hover_duration_s
-        if hover_s > 0:
-            n_hover = max(1, int(hover_s / dt_s))
-            for _ in range(n_hover):
-                points.append({
-                    "drone_id": drone_id,
-                    "timestamp_utc": t_global,
-                    "lat_deg": lat_b + rng.normal(0, 0.3) / 111320.0,
-                    "lon_deg": lon_b + rng.normal(0, 0.3) / (111320.0 * max(cos_lat, 1e-3)),
-                    "alt_m": alt_b + rng.normal(0, 0.3),
-                    "vx_ms": rng.normal(0, 0.05),
-                    "vy_ms": rng.normal(0, 0.05),
-                    "vz_ms": rng.normal(0, 0.05),
-                })
-                t_global += dt_s
-
+    # Each segment owns its start. The next segment supplies the boundary
+    # sample, including transitions into and out of a hover.
+    for i, start in enumerate(waypoints):
+        lat, lon, alt = start["lat"], start["lon"], start["alt"]
+        hover = start.get("hover_s", hover_duration_s)
+        if not math.isfinite(hover) or hover < 0:
+            raise ValueError("hover_s must be finite and nonnegative")
+        for step in range(math.ceil(hover / dt_s)):
+            if step * dt_s < hover:
+                sample(elapsed + step * dt_s, lat, lon, alt)
+        elapsed += hover
+        if i == len(waypoints) - 1:
+            sample(elapsed, lat, lon, alt)
+            break
+        end = waypoints[i + 1]
+        speed = start.get("speed_ms", 8.0)
+        dlat = end["lat"] - lat
+        dlon = wrap_longitude(end["lon"] - lon)
+        dz = end["alt"] - alt
+        dx = dlon * 111320.0 * max(math.cos(math.radians(lat + dlat / 2)), 1e-3)
+        dy = dlat * 111320.0
+        distance = math.hypot(dx, dy, dz)
+        if distance < 1e-3:
+            continue
+        if not math.isfinite(speed) or speed <= 0:
+            raise ValueError("speed_ms must be finite and positive for travel")
+        duration = distance / speed
+        for step in range(math.ceil(duration / dt_s)):
+            offset = step * dt_s
+            if offset >= duration:
+                break
+            f = offset / duration
+            sample(
+                elapsed + offset,
+                lat + f * dlat,
+                lon + f * dlon,
+                alt + f * dz,
+                dx / duration,
+                dy / duration,
+                dz / duration,
+            )
+        elapsed += duration
     return points

@@ -46,6 +46,7 @@ class FusionConfig:
     association_gate_sigma: float = 4.0
     reorder_buffer_s: float = 1.0
     min_variance: float = 0.0001
+    enable_dedup: bool = False
 
     def __post_init__(self) -> None:
         if self.d_model <= 0 or self.n_heads <= 0:
@@ -59,7 +60,7 @@ class FusionConfig:
             "association_gate_sigma",
             "min_variance",
         ):
-            if getattr(self, name) <= 0:
+            if not math.isfinite(getattr(self, name)) or getattr(self, name) <= 0:
                 raise ValueError(f"{name} must be positive")
 
     @property
@@ -159,6 +160,19 @@ class RIDObservation:
     source_digest: str = ""
     metadata: dict[str, Any] = field(default_factory=dict)
 
+    @property
+    def replay_key(self) -> tuple | None:
+        """Identify a repeated source record without combining independent receivers."""
+        if not self.source_digest:
+            return None
+        return (
+            self.uas_id,
+            self.source_timestamp_utc,
+            self.protocol,
+            self.receiver_id,
+            self.source_digest,
+        )
+
     @classmethod
     def from_token(cls, token: SpatioTemporalToken) -> "RIDObservation":
         def valid(name: str) -> bool:
@@ -202,6 +216,25 @@ class ObservationGroup:
     identity_conflict: bool = False
     conflict_reasons: list[str] = field(default_factory=list)
     association_method_version: str = "gated-window/v1"
+
+    def fusion_inputs(
+        self, config: FusionConfig
+    ) -> tuple[list[RIDObservation], dict[str, str]]:
+        """Select evidence identically for each estimator without altering the source group."""
+        if not config.enable_dedup:
+            return self.observations, {}
+        retained = []
+        seen: dict[tuple, str] = {}
+        excluded = {}
+        for row in self.observations:
+            key = row.replay_key
+            if key is not None:
+                if key in seen:
+                    excluded[row.observation_id] = f"repeat of {seen[key]}"
+                    continue
+                seen[key] = row.observation_id
+            retained.append(row)
+        return retained, excluded
 
 
 @dataclass

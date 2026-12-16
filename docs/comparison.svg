@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 254" role="img" aria-labelledby="title">
+<title id="title">Mean horizontal RMSE in metres, lower is better</title>
+<rect width="760" height="254" rx="12" fill="#f4f7fb"/>
+<g font-family="Arial, sans-serif" font-size="17" fill="#142f46">
+<text x="24" y="36" font-size="22" font-weight="bold">Horizontal RMSE · lower is better</text>
+<text x="24" y="63" fill="#455e75">Wi-Fi + BLE + NR  /  10 simulated runs  /  30 s each  /  seeds 42–51</text>
+<text x="24" y="111">Best single source</text>
+<rect x="204" y="90" width="375.38" height="30" rx="4" fill="#62758c"/>
+<text x="595.38" y="111" font-weight="bold">2.736 m</text>
+<text x="24" y="164">Simple average</text>
+<rect x="204" y="143" width="410.00" height="30" rx="4" fill="#4175bd"/>
+<text x="630.00" y="164" font-weight="bold">2.988 m</text>
+<text x="24" y="217">Inverse variance</text>
+<rect x="204" y="196" width="321.76" height="30" rx="4" fill="#007968"/>
+<text x="541.76" y="217" font-weight="bold">2.345 m</text>
+</g></svg>

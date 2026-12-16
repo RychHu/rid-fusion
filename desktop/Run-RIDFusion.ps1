@@ -13,14 +13,9 @@ function Resolve-Backend {
     if (Test-Path -LiteralPath $packaged) {
         return @{ Executable = $packaged; Prefix = '' }
     }
-    $candidates = @(
-        (Join-Path $ProjectRoot '.venv\Scripts\python.exe'),
-        (Join-Path $env:USERPROFILE '.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe')
-    )
-    foreach ($candidate in $candidates) {
-        if (Test-Path -LiteralPath $candidate) {
-            return @{ Executable = $candidate; Prefix = '-m rid_fusion.desktop_api ' }
-        }
+    $candidate = Join-Path $ProjectRoot '.venv\Scripts\python.exe'
+    if (Test-Path -LiteralPath $candidate) {
+        return @{ Executable = $candidate; Prefix = '-m rid_fusion.desktop_api ' }
     }
     foreach ($name in @('python.exe', 'py.exe')) {
         $cmd = Get-Command $name -ErrorAction SilentlyContinue
@@ -44,7 +39,7 @@ $names = @(
     'RunFusion','ClearFusion','MetricObs','MetricGroups','MetricStd','FusionDetail','PlotCanvas',
     'PresetSelect','RunPreset','MultiCount','MultiSpacing','MultiAltStep','MultiHeadingStep','RunMulti','ScenarioSummary','ScenarioHelp','MultiCanvas',
     'LocationQuery','SearchLocation','LocationResults','ApplyLocation','UseCurrentLocation','OpenLocationSettings','FetchWeather','LocationStatus','WeatherStatus',
-    'ImportPath','BrowseImport','RunImport','ImportSummary','AnomalySummary','ReplaySlider','ReplayInfo','ImportCanvas','OpenSchemaGuide',
+    'ImportPath','BrowseImport','RunImport','ExportImport','ExcludeRepeats','ImportSummary','AnomalySummary','ReplaySlider','ReplayInfo','ImportCanvas','OpenSchemaGuide',
     'RunComparison','CompareBest','CompareAverage','CompareCov','ReportFormat','ExportReport','ReportStatus',
     'AdaptSeed','RunAdapt','AdaptBefore','AdaptAfter','AdaptGain','AdaptInfo',
     'RunTests','TestStatus','TestOutput'
@@ -87,11 +82,20 @@ function Invoke-Api([string]$Arguments) {
     $psi.RedirectStandardError = $true
     $psi.CreateNoWindow = $true
     $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
-    $process = [Diagnostics.Process]::Start($psi)
-    $stdout = $process.StandardOutput.ReadToEnd(); $stderr = $process.StandardError.ReadToEnd(); $process.WaitForExit()
-    $ui.ActivityText.Text = '就绪'
-    if ($process.ExitCode -ne 0) { throw ($stderr + "`n" + $stdout) }
-    return $stdout | ConvertFrom-Json
+    $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
+    $process = $null
+    try {
+        $process = [Diagnostics.Process]::Start($psi)
+        $errorRead = $process.StandardError.ReadToEndAsync()
+        $stdout = $process.StandardOutput.ReadToEnd()
+        $process.WaitForExit()
+        $stderr = $errorRead.GetAwaiter().GetResult()
+        if ($process.ExitCode -ne 0) { throw ($stderr + "`n" + $stdout) }
+        return $stdout | ConvertFrom-Json
+    } finally {
+        if ($null -ne $process) { $process.Dispose() }
+        $ui.ActivityText.Text = '就绪'
+    }
 }
 
 function Test-FusionInputs {
@@ -179,18 +183,34 @@ function Await-WinRT($AsyncOperation, [Type]$ResultType) {
 function Draw-Plot($Data, $TargetCanvas=$null) {
     $canvas=if($null -ne $TargetCanvas){$TargetCanvas}else{$ui.PlotCanvas}; $canvas.Children.Clear()
     $w=[Math]::Max($canvas.ActualWidth,500); $h=[Math]::Max($canvas.ActualHeight,260)
-    $all=@($Data.trajectory); if ($all.Count -lt 2) { return }
-    $isImported=([string]$Data.plot_kind -eq 'imported')
-    $minLon=($all|Measure-Object lon -Minimum).Minimum; $maxLon=($all|Measure-Object lon -Maximum).Maximum
-    $minLat=($all|Measure-Object lat -Minimum).Minimum; $maxLat=($all|Measure-Object lat -Maximum).Maximum
-    $legendWidth=215;$plotSpan=[Math]::Max($w-$legendWidth-75,120)
+    $all = @($Data.trajectory)
+    if ($all.Count -eq 0) { return }
+    $isImported = ([string]$Data.plot_kind -eq 'imported')
+    # Use the same local scale on both axes and keep the full replay extent.
+    $extent = if ($Data.extent) { $Data.extent } else { $all + @($Data.states) }
+    $originLon = [double]$all[0].lon
+    function Get-LocalLongitude([double]$Longitude) {
+        $delta = $Longitude - $originLon
+        if ($delta -gt 180) { return $delta - 360 }
+        if ($delta -lt -180) { return $delta + 360 }
+        return $delta
+    }
+    $lonRange = $extent | ForEach-Object { Get-LocalLongitude $_.lon } | Measure-Object -Minimum -Maximum
+    $latRange = $extent | Measure-Object lat -Minimum -Maximum
+    $midLat = ($latRange.Minimum + $latRange.Maximum) / 2
+    $midLon = ($lonRange.Minimum + $lonRange.Maximum) / 2
+    $lonScale = [Math]::Max(0.001,[Math]::Cos($midLat * [Math]::PI / 180))
+    $legendWidth = 215
+    $plotSpan = [Math]::Max($w - $legendWidth - 75, 120)
+    $scale = [Math]::Min($plotSpan / [Math]::Max(($lonRange.Maximum - $lonRange.Minimum)*$lonScale,1e-9),
+        ($h - 55) / [Math]::Max($latRange.Maximum - $latRange.Minimum,1e-9))
     function PointXY($lon,$lat) {
-        $x=35+(($lon-$minLon)/[Math]::Max($maxLon-$minLon,1e-9))*$plotSpan
-        $y=$h-30-(($lat-$minLat)/[Math]::Max($maxLat-$minLat,1e-9))*($h-55)
+        $x = 35 + $plotSpan / 2 + ((Get-LocalLongitude $lon) - $midLon) * $lonScale * $scale
+        $y = ($h - 5) / 2 - ($lat - $midLat) * $scale
         return [System.Windows.Point]::new($x,$y)
     }
     $colors=@('#0F9D7A','#2563EB','#EA580C','#9333EA','#DC2626','#0891B2','#65A30D','#DB2777','#4F46E5','#CA8A04','#0D9488','#7C3AED','#E11D48','#0284C7','#16A34A','#C2410C','#6D28D9','#BE123C','#0369A1','#3F6212')
-    $truthGroups=@($all | Group-Object { if($_.drone_id){$_.drone_id}elseif($_.track_key){$_.track_key}else{'target'} })
+    $truthGroups=@($all | Group-Object -CaseSensitive -Property { if($_.drone_id){$_.drone_id}elseif($_.track_key){$_.track_key}else{'target'} })
     $colorIndex=0;$legendEntries=@()
     foreach($group in $truthGroups){
         $color=$colors[$colorIndex % $colors.Count]; $colorIndex++
@@ -201,7 +221,7 @@ function Draw-Plot($Data, $TargetCanvas=$null) {
         $start=$group.Group[0];$startPoint=PointXY $start.lon $start.lat
         $trackLabel=New-Object System.Windows.Controls.TextBlock;$trackLabel.Text=$track;$trackLabel.Foreground=$color;$trackLabel.Background='#EFFFFFFF';$trackLabel.FontSize=10;$trackLabel.FontWeight='SemiBold';$trackLabel.Padding='3,1'
         [System.Windows.Controls.Canvas]::SetLeft($trackLabel,$startPoint.X+5);[System.Windows.Controls.Canvas]::SetTop($trackLabel,$startPoint.Y-18);[System.Windows.Controls.Panel]::SetZIndex($trackLabel,20);[void]$canvas.Children.Add($trackLabel)
-        foreach($s in @($Data.states | Where-Object { (-not $_.track_key) -or $_.track_key -eq $track })){
+        foreach($s in @($Data.states | Where-Object { (-not $_.track_key) -or $_.track_key -ceq $track })){
             if($null -eq $s.lat -or $null -eq $s.lon){continue}; $pt=PointXY $s.lon $s.lat
             $dot=New-Object System.Windows.Shapes.Ellipse; $dot.Width=7;$dot.Height=7;$dot.Fill=$color
             [System.Windows.Controls.Canvas]::SetLeft($dot,$pt.X-3.5);[System.Windows.Controls.Canvas]::SetTop($dot,$pt.Y-3.5);[void]$canvas.Children.Add($dot)
@@ -316,21 +336,61 @@ $ui.BrowseImport.Add_Click({
     $dialog.Filter='RID观测文件 (*.csv;*.json;*.jsonl)|*.csv;*.json;*.jsonl|所有文件 (*.*)|*.*'
     if($dialog.ShowDialog()){$ui.ImportPath.Text=$dialog.FileName}
 })
+function Show-ReplayFrame {
+    $ui.ImportCanvas.Children.Clear()
+    if ($script:ReplayFrames.Count -eq 0) {
+        $ui.ReplayInfo.Text = '没有有效的观测记录。'
+        return
+    }
+    $index = [int][Math]::Round($ui.ReplaySlider.Value)
+    $frame = $script:ReplayFrames[$index]
+    $ui.ReplayInfo.Text = '第'+($index+1)+'/'+$script:ReplayFrames.Count+'帧 | 时间：'+$frame.timestamp+' | 观测：'+$frame.observation_count+' | 目标：'+($frame.targets -join ', ')+' | 协议：'+($frame.protocols -join ', ')
+    $visible = @($script:ReplayStates | Where-Object { $_.timestamp -le $frame.last_observation_utc })
+    $plot = [PSCustomObject]@{trajectory=$visible; states=$visible; extent=$script:ReplayStates; plot_kind='imported'}
+    Draw-Plot $plot $ui.ImportCanvas
+}
+
+function Show-ImportResult($Data) {
+    $imp = $Data.import
+    $ui.ImportSummary.Text = '读取行：'+$imp.total_rows+' | 有效观测：'+$imp.accepted_rows+' | 无效行：'+$imp.rejected_rows+' | 融合状态：'+$Data.state_count+' | 回放帧：'+$Data.replay.frame_count
+    if ($imp.rejected_rows -gt 0) {
+        $ui.ImportSummary.Text += ' | '+((@($imp.issues) | Select-Object -First 3 | ForEach-Object { '记录 '+$_.row+'：'+$_.message }) -join '；')
+    }
+    $ui.AnomalySummary.Text = if (@($Data.anomalies).Count -gt 0) {
+        '异常：'+((@($Data.anomalies) | Select-Object -First 5 | ForEach-Object { $_.message }) -join '；')
+    } else { '未检测到已定义规则覆盖的异常。' }
+    $script:ReplayFrames = @($Data.frames)
+    $script:ReplayStates = @($Data.states)
+    $ui.ReplaySlider.Maximum = [Math]::Max(0,$script:ReplayFrames.Count - 1)
+    $ui.ReplaySlider.Value = $ui.ReplaySlider.Maximum
+    Show-ReplayFrame
+}
+
+function Get-ImportArguments {
+    if ([string]::IsNullOrWhiteSpace($ui.ImportPath.Text)) { throw '请先选择CSV、JSON或JSONL观测文件。' }
+    $command = 'import --path '+(Quote-Arg $ui.ImportPath.Text)+' --bucket 1'
+    if ($ui.ExcludeRepeats.IsChecked) { $command += ' --deduplicate' }
+    return $command
+}
+
 $ui.RunImport.Add_Click({
-    try{
-        if([string]::IsNullOrWhiteSpace($ui.ImportPath.Text)){throw '请先选择CSV、JSON或JSONL观测文件。'}
-        $d=(Invoke-Api ('import --path '+(Quote-Arg $ui.ImportPath.Text)+' --bucket 1')).data
-        $imp=$d.import; $ui.ImportSummary.Text='读取行：'+$imp.total_rows+' | 有效观测：'+$imp.accepted_rows+' | 无效行：'+$imp.rejected_rows+' | 融合状态：'+$d.state_count+' | 回放帧：'+$d.replay.frame_count
-        $ui.AnomalySummary.Text=if(@($d.anomalies).Count -gt 0){'异常：'+((@($d.anomalies)|Select-Object -First 5|ForEach-Object{$_.message}) -join '；')}else{'未检测到已定义规则覆盖的异常。'}
-        $script:ReplayFrames=@($d.frames); $ui.ReplaySlider.Maximum=[Math]::Max(0,$script:ReplayFrames.Count-1);$ui.ReplaySlider.Value=0
-        if($script:ReplayFrames.Count -gt 0){$f=$script:ReplayFrames[0];$ui.ReplayInfo.Text='第1/'+$script:ReplayFrames.Count+'帧 | 时间：'+$f.timestamp+' | 观测：'+$f.observation_count+' | 目标：'+($f.targets -join ', ')+' | 协议：'+($f.protocols -join ', ')}
-        $plot=[PSCustomObject]@{trajectory=@($d.states);states=@($d.states);plot_kind='imported'}; Draw-Plot $plot $ui.ImportCanvas
-    }catch{[System.Windows.MessageBox]::Show($_.Exception.Message,'导入失败','OK','Error')|Out-Null}
+    try { Show-ImportResult (Invoke-Api (Get-ImportArguments)).data }
+    catch { [System.Windows.MessageBox]::Show($_.Exception.Message,'导入失败','OK','Error') | Out-Null }
 })
-$ui.ReplaySlider.Add_ValueChanged({
-    if($script:ReplayFrames.Count -eq 0){return};$index=[int][Math]::Round($ui.ReplaySlider.Value);$f=$script:ReplayFrames[$index]
-    $ui.ReplayInfo.Text='第'+($index+1)+'/'+$script:ReplayFrames.Count+'帧 | 时间：'+$f.timestamp+' | 观测：'+$f.observation_count+' | 目标：'+($f.targets -join ', ')+' | 协议：'+($f.protocols -join ', ')
+$ui.ExportImport.Add_Click({
+    try {
+        $command = Get-ImportArguments
+        $dialog = New-Object Microsoft.Win32.SaveFileDialog
+        $dialog.FileName = 'RID_Import_Report'
+        $dialog.Filter = 'JSON证据包 (*.json)|*.json|CSV状态表 (*.csv)|*.csv|Markdown报告 (*.md)|*.md'
+        if (-not $dialog.ShowDialog()) { return }
+        $format = @('json','csv','md')[$dialog.FilterIndex - 1]
+        $data = (Invoke-Api ($command+' --format '+$format+' --output '+(Quote-Arg $dialog.FileName))).data
+        Show-ImportResult $data
+        $ui.ImportSummary.Text += ' | 已导出：'+$data.report.path
+    } catch { [System.Windows.MessageBox]::Show($_.Exception.Message,'导出失败','OK','Error') | Out-Null }
 })
+$ui.ReplaySlider.Add_ValueChanged({ Show-ReplayFrame })
 $ui.OpenSchemaGuide.Add_Click({
     try{$guide=Join-Path $ProjectRoot 'sample_data\数据格式说明.txt';if(-not (Test-Path -LiteralPath $guide)){throw '数据格式说明文件不存在'};Start-Process notepad.exe -ArgumentList (Quote-Arg $guide)}catch{[System.Windows.MessageBox]::Show($_.Exception.Message,'无法打开说明','OK','Error')|Out-Null}
 })
@@ -338,9 +398,9 @@ $ui.OpenSchemaGuide.Add_Click({
 $ui.RunComparison.Add_Click({
     try{
         if(-not (Test-FusionInputs)){return};$d=(Invoke-Api ('compare '+(Get-CommonArguments))).data.comparison
-        $ui.CompareBest.Text='{0:N2} m' -f $d.best_single_source.horizontal_rmse_m
-        $ui.CompareAverage.Text='{0:N2} m' -f $d.simple_average.horizontal_rmse_m
-        $ui.CompareCov.Text='{0:N2} m' -f $d.covariance_weighted.horizontal_rmse_m
+        $ui.CompareBest.Text=if($d.best_single_source.sample_count){'{0:N2} m' -f $d.best_single_source.horizontal_rmse_m}else{'N/A'}
+        $ui.CompareAverage.Text=if($d.simple_average.sample_count){'{0:N2} m' -f $d.simple_average.horizontal_rmse_m}else{'N/A'}
+        $ui.CompareCov.Text=if($d.covariance_weighted.sample_count){'{0:N2} m' -f $d.covariance_weighted.horizontal_rmse_m}else{'N/A'}
     }catch{[System.Windows.MessageBox]::Show($_.Exception.Message,'对比失败','OK','Error')|Out-Null}
 })
 $ui.ExportReport.Add_Click({
@@ -373,12 +433,19 @@ if($SelfTest){
     $trackLabels=@($ui.MultiCanvas.Children|Where-Object{$_ -is [System.Windows.Controls.TextBlock] -and $_.Text -like 'STAGE1-*'})
     $legends=@($ui.MultiCanvas.Children|Where-Object{$_ -is [System.Windows.Controls.Border]})
     if($trackLabels.Count -ne 3 -or $legends.Count -lt 1){throw '多目标图例或轨迹ID标注自检失败'}
-    $importPlot=[PSCustomObject]@{trajectory=@($testData.states);states=@($testData.states);plot_kind='imported'};Draw-Plot $importPlot $ui.ImportCanvas
+    $ui.ImportPath.Text = Join-Path $ProjectRoot 'sample_data\observations_example.csv'
+    Show-ImportResult (Invoke-Api (Get-ImportArguments)).data
+    if ($script:ReplayFrames.Count -ne 3) { throw '示例数据帧数自检失败' }
+    foreach ($frameNumber in @(0,1,2)) {
+        $ui.ReplaySlider.Value = $frameNumber
+        $dots = @($ui.ImportCanvas.Children | Where-Object { $_ -is [System.Windows.Shapes.Ellipse] })
+        if ($dots.Count -ne $frameNumber + 1) { throw '回放轨迹点数不匹配' }
+    }
     $importLegend=@($ui.ImportCanvas.Children|Where-Object{$_ -is [System.Windows.Controls.Border]})|Select-Object -First 1
     $importLegendTexts=@($importLegend.Child.Content.Children|Where-Object{$_ -is [System.Windows.Controls.TextBlock]}|ForEach-Object{$_.Text})
     if(-not ($importLegendTexts -join ' ').Contains('导入状态连线')){throw '导入轨迹图例语义自检失败'}
     [Windows.Devices.Geolocation.Geolocator,Windows.Devices.Geolocation,ContentType=WindowsRuntime]|Out-Null
-    Write-Output ('WPF_DRAW_OK elements='+$ui.PlotCanvas.Children.Count)
+    Write-Output ('WPF_DRAW_OK controls='+$names.Count+' replay=3 elements='+$ui.PlotCanvas.Children.Count)
     Write-Output ('WPF_STAGE1_OK presets='+$presetCount+' targets='+$multiTest.stats.target_count+' legend='+$trackLabels.Count+' importedLegend=ok geo=available')
     exit 0
 }

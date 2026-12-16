@@ -8,11 +8,23 @@ from rid_fusion.desktop_api import file_analysis, fusion, multi_fusion, selftest
 
 def base_args(**updates):
     values = dict(
-        drone="TEST", lat=30.5728, lon=104.0668, alt=120.0,
-        duration=2.0, seed=123, protocols="all", dt=1.0,
-        speed=8.0, heading=45.0, wind=0.0, precipitation=0.0,
-        visibility=10000.0, count=3, spacing_m=80.0,
-        altitude_step_m=5.0, heading_step_deg=30.0,
+        drone="TEST",
+        lat=30.5728,
+        lon=104.0668,
+        alt=120.0,
+        duration=2.0,
+        seed=123,
+        protocols="all",
+        dt=1.0,
+        speed=8.0,
+        heading=45.0,
+        wind=0.0,
+        precipitation=0.0,
+        visibility=10000.0,
+        count=3,
+        spacing_m=80.0,
+        altitude_step_m=5.0,
+        heading_step_deg=30.0,
     )
     values.update(updates)
     return SimpleNamespace(**values)

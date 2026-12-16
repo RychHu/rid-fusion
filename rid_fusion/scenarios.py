@@ -54,23 +54,31 @@ class SimulationScenario:
 
 PRESETS = {
     "chengdu_basic": SimulationScenario(
-        "成都三来源基础场景", targets=[TargetScenario("UAS-CD-001", 30.5728, 104.0668, 120.0)]
+        "成都三来源基础场景",
+        targets=[TargetScenario("UAS-CD-001", 30.5728, 104.0668, 120.0)],
     ),
     "shenzhen_fast": SimulationScenario(
-        "深圳快速飞行场景", 45, targets=[TargetScenario("UAS-SZ-001", 22.5431, 114.0579, 100.0, 18.0, 90.0)]
+        "深圳快速飞行场景",
+        45,
+        targets=[TargetScenario("UAS-SZ-001", 22.5431, 114.0579, 100.0, 18.0, 90.0)],
     ),
     "crossing_targets": SimulationScenario(
-        "双目标交汇场景", 60, targets=[
+        "双目标交汇场景",
+        60,
+        targets=[
             TargetScenario("UAS-A", 30.5724, 104.0664, 110.0, 10.0, 45.0),
             TargetScenario("UAS-B", 30.576, 104.07, 125.0, 10.0, 225.0),
-        ]
+        ],
     ),
     "single_source": SimulationScenario(
-        "Wi-Fi单来源场景", protocols="wifi",
+        "Wi-Fi单来源场景",
+        protocols="wifi",
         targets=[TargetScenario("UAS-WIFI-001", 30.5728, 104.0668, 80.0, 6.0, 20.0)],
     ),
     "poor_visibility": SimulationScenario(
-        "低能见度多来源场景", wind_speed_ms=12.0, precipitation_mmh=20.0,
+        "低能见度多来源场景",
+        wind_speed_ms=12.0,
+        precipitation_mmh=20.0,
         visibility_m=800.0,
         targets=[TargetScenario("UAS-WX-001", 30.5728, 104.0668, 100.0, 7.0, 120.0)],
     ),
