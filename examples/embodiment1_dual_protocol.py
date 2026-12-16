@@ -1,16 +1,4 @@
-"""
-Embodiment 1: Dual-Protocol Fusion (Wi-Fi Beacon + BLE ADVB)
-=============================================================
-
-Demonstrates the core claim of the patent:
-  - A single drone broadcasts RID via both Wi-Fi and Bluetooth simultaneously
-  - Each protocol has different field availability and noise characteristics
-  - Cross-modal attention fusion produces a unified token that is
-    more accurate than either single-protocol token alone
-
-Usage:
-    python examples/embodiment1_dual_protocol.py
-"""
+"""Compare the number of simulated Wi-Fi and BLE readings with fused embeddings."""
 
 import sys
 import os
@@ -49,28 +37,7 @@ def main():
     for proto, count in result["single_protocol"].items():
         print("  %-12s: %3d tokens" % (proto, count))
 
-    print("\n--- Cross-Protocol Deduplication ---")
-    # Re-run without dedup to compare
-    engine_no_dedup = RIDFusionEngine(
-        protocols=[ProtocolType.WIFI_BEACON, ProtocolType.BLE_ADVB],
-        d_model=128,
-        seed=42,
-        enable_dedup=False,
-    )
-    result_no_dedup = engine_no_dedup.run_on_trajectory(
-        "DJI-2024-A17F",
-        30.5728,
-        104.0668,
-        120.0,
-        duration_s=30.0,
-    )
-    print("  Without dedup: %d raw tokens" % len(result_no_dedup["raw_tokens"]))
-    print("  With dedup:    %d fused tokens" % result["fused_total"])
-    reduction = (
-        1 - result["fused_total"] / max(len(result_no_dedup["raw_tokens"]), 1)
-    ) * 100
-    print("  Token reduction: %.1f%%" % reduction)
-
+    print("  Raw observations: %d" % sum(result["single_protocol"].values()))
     print("\n--- Fusion Results ---")
     print("  Fused tokens:        %d" % result["fused_total"])
     print(
@@ -94,15 +61,6 @@ def main():
                     len(ft.embedding),
                 )
             )
-
-    print("\n--- Patent Mapping ---")
-    print("  This embodiment demonstrates:")
-    print("  1. Multi-protocol RID signal simulation (ASTM F3411 Wi-Fi + BLE 5.0)")
-    print("  2. Protocol-specific tokenization (different noise profiles)")
-    print("  3. Cross-protocol deduplication (same drone_id + timestamp → merge)")
-    print("  4. Cross-modal attention fusion (spatial ↔ temporal ↔ signal)")
-    print("  5. Output: protocol-agnostic FusedToken (ready for LLM consumption)")
-    print()
 
     # ── Trajectory sample ──
     print("--- Ground-Truth Trajectory Sample ---")

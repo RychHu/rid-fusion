@@ -11,6 +11,7 @@ import json
 import math
 import sys
 from .comparison import compare_algorithms
+from .training.metrics import wrap_longitude
 from .fusion import RIDFusionEngine
 from .importers import load_observation_file
 from .meta_learner import simulate_meta_learning_demo
@@ -51,7 +52,7 @@ def validate_fusion_args(args: argparse.Namespace) -> None:
         ("precipitation", 0, 500),
         ("visibility", 1, 100_000),
     )
-    if not args.drone or len(args.drone) > 64:
+    if not args.drone.strip() or len(args.drone) > 64:
         raise ValueError("目标ID必须为1-64个字符")
     for name, low, high in checks:
         value = getattr(args, name)
@@ -80,13 +81,15 @@ def _state_payload(state: FusedState) -> dict:
 
 def _result_payload(result: dict) -> dict:
     states = result.get("states", [])
+    uncertainties = [
+        s.horizontal_std_m for s in states if s.horizontal_std_m is not None
+    ]
     payload = {
         "version": __version__,
         "stats": result.get("stats", {}),
-        "average_horizontal_std_m": (
-            sum(s.horizontal_std_m for s in states if s.horizontal_std_m is not None)
-            / max(sum(s.horizontal_std_m is not None for s in states), 1)
-        ),
+        "average_horizontal_std_m": sum(uncertainties) / len(uncertainties)
+        if uncertainties
+        else None,
         "latest_protocol_weights": states[-1].protocol_weights if states else {},
         "latest_evidence_count": len(states[-1].used_observation_ids) if states else 0,
         "trajectory": [
@@ -177,13 +180,18 @@ def multi_fusion(args: argparse.Namespace) -> dict:
         angle = 2 * math.pi * index / max(args.count, 1)
         north = args.spacing_m * math.sin(angle)
         east = args.spacing_m * math.cos(angle)
+        altitude = args.alt + index * args.altitude_step_m
+        if not -500 <= altitude <= 10000:
+            raise ValueError("Generated target altitude outside [-500, 10000] m")
         targets.append(
             {
                 "drone_id": f"{args.drone}-{index + 1:02d}",
                 "start_lat": args.lat + north / 111_320.0,
-                "start_lon": args.lon
-                + east / (111_320.0 * max(math.cos(math.radians(args.lat)), 1e-3)),
-                "start_alt": args.alt + index * args.altitude_step_m,
+                "start_lon": wrap_longitude(
+                    args.lon
+                    + east / (111_320.0 * max(math.cos(math.radians(args.lat)), 1e-3))
+                ),
+                "start_alt": altitude,
                 "speed_ms": args.speed,
                 "heading_deg": (args.heading + index * args.heading_step_deg) % 360,
             }

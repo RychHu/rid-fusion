@@ -8,7 +8,6 @@ from .encoders import FusionEncoder
 from .models import (
     FusionConfig,
     FusedState,
-    FusedToken,
     ProtocolType,
     RIDObservation,
     SpatioTemporalToken,
@@ -51,41 +50,16 @@ class RIDFusionEngine:
         visibility_m: float = 10000.0,
     ) -> dict:
         """Simulate one track and return truth, evidence and fused states."""
-        trajectory = generate_drone_trajectory(
-            drone_id,
-            start_lat,
-            start_lon,
-            start_alt,
-            duration_s,
-            dt_s,
-            speed_ms,
-            heading_deg,
-            self.rng,
+        target = dict(
+            drone_id=drone_id,
+            start_lat=start_lat,
+            start_lon=start_lon,
+            start_alt=start_alt,
+            speed_ms=speed_ms,
+            heading_deg=heading_deg,
         )
-        tokens: list[SpatioTemporalToken] = []
-        for point in trajectory:
-            tokens.extend(
-                self.simulator.observe(
-                    drone_id=point["drone_id"],
-                    timestamp_utc=point["timestamp_utc"],
-                    lat_deg=point["lat_deg"],
-                    lon_deg=point["lon_deg"],
-                    alt_m=point["alt_m"],
-                    vx_ms=point["vx_ms"],
-                    vy_ms=point["vy_ms"],
-                    vz_ms=point["vz_ms"],
-                    wind_speed_ms=wind_speed_ms,
-                    precipitation_mmh=precipitation_mmh,
-                    visibility_m=visibility_m,
-                )
-            )
-        return self._process_tokens(
-            tokens,
-            trajectory,
-            duration_s,
-            wind_speed_ms,
-            precipitation_mmh,
-            visibility_m,
+        return self._simulate_targets(
+            [target], duration_s, dt_s, wind_speed_ms, precipitation_mmh, visibility_m
         )
 
     def _process_tokens(
@@ -93,9 +67,6 @@ class RIDFusionEngine:
         all_tokens: list[SpatioTemporalToken],
         trajectory: list[dict],
         duration_s: float,
-        wind_speed_ms: float = 0.0,
-        precipitation_mmh: float = 0.0,
-        visibility_m: float = 10000.0,
     ) -> dict:
         observations = [RIDObservation.from_token(token) for token in all_tokens]
         result = self.process_observations(observations)
@@ -103,24 +74,13 @@ class RIDFusionEngine:
 
         # Keep the attention representation as an auxiliary feature. The
         # explainable physical state remains the primary output.
-        by_key: dict[tuple[str, float], list[SpatioTemporalToken]] = {}
-        for token in all_tokens:
-            by_key.setdefault((token.drone_id, token.timestamp_utc), []).append(token)
-        fused_tokens: list[FusedToken] = []
+        end_times = {(s.track_key, s.timestamp_utc) for s in states}
+        fused_tokens = self.encoder.fuse_tokens(
+            t for t in all_tokens if (t.drone_id, t.timestamp_utc) in end_times
+        )
+        by_key = {(t.drone_id, t.timestamp_utc): t.embedding for t in fused_tokens}
         for state in states:
-            # Every group ends at an observed timestamp for this target.
-            tokens = by_key[(state.track_key, state.timestamp_utc)]
-            semantic = self.encoder.fuse(
-                [t for t in tokens if t.protocol == ProtocolType.WIFI_BEACON],
-                [t for t in tokens if t.protocol == ProtocolType.BLE_ADVB],
-                [t for t in tokens if t.protocol == ProtocolType.NR_BROADCAST],
-                wind_speed=wind_speed_ms,
-                precip=precipitation_mmh,
-                visibility=visibility_m,
-            )
-            if semantic:
-                state.semantic_embedding = semantic[0].embedding
-                fused_tokens.extend(semantic)
+            state.semantic_embedding = by_key[(state.track_key, state.timestamp_utc)]
 
         protocol_distribution: dict[str, int] = {}
         for observation in observations:
@@ -128,7 +88,7 @@ class RIDFusionEngine:
             protocol_distribution[name] = protocol_distribution.get(name, 0) + 1
         stats = {
             "total_raw_tokens": len(all_tokens),
-            "total_fused_tokens": len(states),
+            "total_fused_tokens": len(fused_tokens),
             "protocol_distribution": protocol_distribution,
             "dedup_enabled": False,
             "trajectory_duration_s": duration_s,
@@ -176,6 +136,21 @@ class RIDFusionEngine:
         visibility_m: float = 10000.0,
     ) -> dict:
         """Simulate multiple tracks and associate their observations together."""
+        result = self._simulate_targets(
+            targets, duration_s, dt_s, wind_speed_ms, precipitation_mmh, visibility_m
+        )
+        result["targets"] = targets
+        return result
+
+    def _simulate_targets(
+        self,
+        targets: list[dict],
+        duration_s: float,
+        dt_s: float,
+        wind_speed_ms: float,
+        precipitation_mmh: float,
+        visibility_m: float,
+    ) -> dict:
         trajectory: list[dict] = []
         tokens: list[SpatioTemporalToken] = []
         for target in targets:
@@ -194,29 +169,13 @@ class RIDFusionEngine:
             for point in points:
                 tokens.extend(
                     self.simulator.observe(
-                        drone_id=point["drone_id"],
-                        timestamp_utc=point["timestamp_utc"],
-                        lat_deg=point["lat_deg"],
-                        lon_deg=point["lon_deg"],
-                        alt_m=point["alt_m"],
-                        vx_ms=point["vx_ms"],
-                        vy_ms=point["vy_ms"],
-                        vz_ms=point["vz_ms"],
+                        **point,
                         wind_speed_ms=wind_speed_ms,
                         precipitation_mmh=precipitation_mmh,
                         visibility_m=visibility_m,
                     )
                 )
-        result = self._process_tokens(
-            tokens,
-            trajectory,
-            duration_s,
-            wind_speed_ms,
-            precipitation_mmh,
-            visibility_m,
-        )
-        result["targets"] = targets
-        return result
+        return self._process_tokens(tokens, trajectory, duration_s)
 
 
 def compare_single_vs_fused(
